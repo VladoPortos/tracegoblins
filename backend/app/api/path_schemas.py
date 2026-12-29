@@ -51,14 +51,6 @@ class PathViewOut(BaseModel):
         return {"type": self.type} if self.id is None else {"type": self.type, "id": self.id}
 
 
-class PathTreeOut(BaseModel):
-    run_id: str
-    view: PathViewOut
-    nodes: list[PathNodeOut]
-    edges: list[PathEdgeOut]
-    never_run_note: str | None = None  # set when never-run was asked for but ghosts live one drill-in down
-
-
 class NodeResultOut(BaseModel):
     host: str
     item_index: int | None = None
@@ -68,6 +60,15 @@ class NodeResultOut(BaseModel):
     output: str | None = None
     skip_reason: str | None = None
     duration_s: float | None = None
+
+
+class PathTreeOut(BaseModel):
+    run_id: str
+    view: PathViewOut
+    nodes: list[PathNodeOut]
+    edges: list[PathEdgeOut]
+    iteration_result: NodeResultOut | None = None
+    never_run_note: str | None = None  # set when never-run was asked for but ghosts live one drill-in down
 
 
 class NodeResultsPageOut(BaseModel):

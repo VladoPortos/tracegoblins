@@ -105,6 +105,7 @@ export interface RunDetail extends RunCard { owner_user_id: string | null }
 export interface TaskLean {
   seq: number; play_name: string; role: string | null; name: string
   status: string; hosts: Record<string, string>; items_count: number
+  ignored_hosts: string[]
   line_no: number | null
   duration_s: number | null  // job_events durations; null for stdout runs
 }

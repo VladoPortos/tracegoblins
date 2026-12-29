@@ -2,6 +2,11 @@ import pytest
 from app.awx.client import _to_job_detail
 
 
+def test_job_detail_yaml_inputs_are_json_compatible():
+    d = _to_job_detail({"extra_vars": "---\nenv: prod\nretries: 3\nstart: 2026-01-01\n"})
+    assert d.extra_vars == {"env": "prod", "retries": 3, "start": "2026-01-01"}
+
+
 def test_to_job_detail_parses_extra_vars_string():
     raw = {
         "extra_vars": '{"target_env": "prod", "db_password": "$encrypted$"}',

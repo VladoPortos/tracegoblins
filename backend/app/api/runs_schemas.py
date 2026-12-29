@@ -65,6 +65,7 @@ class TaskLean(BaseModel):
     name: str
     status: str
     hosts: dict[str, str]
+    ignored_hosts: list[str]
     items_count: int
     line_no: int | None
     duration_s: float | None = None  # job_events durations; None for stdout runs

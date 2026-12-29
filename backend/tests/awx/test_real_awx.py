@@ -43,14 +43,14 @@ async def test_real_ping_reports_version_and_identity():
     assert out["identity"], "AWX /me/ returned no identity (check the token)"
 
 
-async def test_real_list_jobs_yields_finished_job_summaries():
+async def test_real_list_jobs_yields_job_summaries():
     async with AwxClient(AWX_URL, AWX_TOKEN, verify_ssl=VERIFY) as client:
         first = None
         async for js in client.list_jobs(0):
             first = js
             break
     assert isinstance(first, JobSummary), "no jobs visible to this token"
-    assert first.status in ("successful", "failed", "error", "canceled")
+    assert first.status
     assert first.id > 0
 
 
@@ -58,6 +58,8 @@ async def test_real_one_job_events_parse_with_adapter():
     async with AwxClient(AWX_URL, AWX_TOKEN, verify_ssl=VERIFY) as client:
         target = None
         async for js in client.list_jobs(0):
+            if js.status not in {"successful", "failed", "error", "canceled"}:
+                continue
             target = js
             break
         assert target is not None, "no job to fetch events for"
@@ -77,6 +79,8 @@ async def test_real_sync_persists_one_awx_run(db):
     async with AwxClient(AWX_URL, AWX_TOKEN, verify_ssl=False) as c:
         ids = []
         async for job in c.list_jobs(since_id=0):
+            if job.status not in {"successful", "failed", "error", "canceled"}:
+                continue
             ids.append(job.id)
             if len(ids) >= 50:
                 break

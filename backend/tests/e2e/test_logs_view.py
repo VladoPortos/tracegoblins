@@ -74,10 +74,10 @@ def test_logs_view_count_table_sort_persist_and_keyboard(page: Page):
     expect(page.get_by_role("columnheader", name="Job")).to_be_visible()
 
     # Cleanup: open the run through its native link using only the keyboard, then delete it.
-    run_link = page.get_by_role("link", name="LogsView Probe")
+    run_link = page.get_by_role("link", name="LogsView Probe", exact=True)
     run_link.focus()
     run_link.press("Enter")
-    expect(page).to_have_url(re.compile(r"/runs/[0-9a-f-]+"))
+    expect(page).to_have_url(re.compile(r"/runs/[0-9a-f-]+$"))
     page.once("dialog", lambda d: d.accept())
     page.get_by_role("button", name="Delete").click()
     expect(page.get_by_role("heading", name="Job logs")).to_be_visible()

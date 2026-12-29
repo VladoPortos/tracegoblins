@@ -9,7 +9,7 @@ export interface Annotation {
   note: string; tags: string[]; links: AnnotationLink[]; resolved: boolean
   created_at: string; updated_at: string
 }
-export interface AnnotationCreate { note?: string; tags?: string[]; links?: AnnotationLink[] }
+export interface AnnotationCreate { note?: string; tags?: string[]; links?: AnnotationLink[]; resolved?: boolean }
 export interface AnnotationUpdate {
   note?: string | null; tags?: string[] | null; links?: AnnotationLink[] | null; resolved?: boolean | null
 }

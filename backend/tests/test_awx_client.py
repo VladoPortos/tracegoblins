@@ -6,7 +6,7 @@ import respx
 import httpx
 
 import app.awx.client as client_module
-from app.awx.client import AwxClient, AwxError, JobSummary, FINISHED_FILTER
+from app.awx.client import AwxClient, AwxError, JobSummary
 
 BASE = "https://awx.example.com"
 TOKEN = "testtoken123"
@@ -214,7 +214,7 @@ async def test_list_jobs_single_page():
     jobs = [_job(101), _job(102, status="failed")]
     with respx.mock(base_url=BASE) as mock:
         mock.get(
-            f"/api/v2/jobs/?id__gt=100&order_by=id&page_size=200{FINISHED_FILTER}"
+            "/api/v2/jobs/?id__gt=100&order_by=id&page_size=200"
         ).mock(return_value=httpx.Response(200, json=_page(jobs)))
         async with _make_client() as client:
             results = [js async for js in client.list_jobs(100)]
@@ -239,7 +239,7 @@ async def test_list_jobs_single_page():
 async def test_list_jobs_empty():
     with respx.mock(base_url=BASE) as mock:
         mock.get(
-            f"/api/v2/jobs/?id__gt=0&order_by=id&page_size=200{FINISHED_FILTER}"
+            "/api/v2/jobs/?id__gt=0&order_by=id&page_size=200"
         ).mock(return_value=httpx.Response(200, json=_page([])))
         async with _make_client() as client:
             results = [js async for js in client.list_jobs(0)]
@@ -251,11 +251,11 @@ async def test_list_jobs_pagination():
     """Two pages: page1 has next pointing to page2."""
     page1_jobs = [_job(i) for i in range(201, 401)]  # 200 jobs
     page2_jobs = [_job(401)]
-    next_url = f"{BASE}/api/v2/jobs/?id__gt=100&order_by=id&page_size=200&page=2{FINISHED_FILTER}"
+    next_url = f"{BASE}/api/v2/jobs/?id__gt=100&order_by=id&page_size=200&page=2"
 
     with respx.mock(base_url=BASE) as mock:
         mock.get(
-            f"/api/v2/jobs/?id__gt=100&order_by=id&page_size=200{FINISHED_FILTER}"
+            "/api/v2/jobs/?id__gt=100&order_by=id&page_size=200"
         ).mock(return_value=httpx.Response(200, json=_page(page1_jobs, next_url=next_url)))
         # The client will re-request the full next_url
         mock.get(next_url).mock(return_value=httpx.Response(200, json=_page(page2_jobs)))
@@ -274,7 +274,7 @@ async def test_list_jobs_workflow_launch():
     job = _job(200, launch_type="workflow", workflow_name="My Workflow")
     with respx.mock(base_url=BASE) as mock:
         mock.get(
-            f"/api/v2/jobs/?id__gt=0&order_by=id&page_size=200{FINISHED_FILTER}"
+            "/api/v2/jobs/?id__gt=0&order_by=id&page_size=200"
         ).mock(return_value=httpx.Response(200, json=_page([job])))
         async with _make_client() as client:
             results = [js async for js in client.list_jobs(0)]
@@ -290,7 +290,7 @@ async def test_list_jobs_no_org_in_summary():
     job["summary_fields"]["organization"] = {}
     with respx.mock(base_url=BASE) as mock:
         mock.get(
-            f"/api/v2/jobs/?id__gt=0&order_by=id&page_size=200{FINISHED_FILTER}"
+            "/api/v2/jobs/?id__gt=0&order_by=id&page_size=200"
         ).mock(return_value=httpx.Response(200, json=_page([job])))
         async with _make_client() as client:
             results = [js async for js in client.list_jobs(0)]
@@ -302,7 +302,7 @@ async def test_list_jobs_no_org_in_summary():
 async def test_list_jobs_http_error():
     with respx.mock(base_url=BASE) as mock:
         mock.get(
-            f"/api/v2/jobs/?id__gt=0&order_by=id&page_size=200{FINISHED_FILTER}"
+            "/api/v2/jobs/?id__gt=0&order_by=id&page_size=200"
         ).mock(return_value=httpx.Response(403, json={"detail": "Forbidden"}))
         async with _make_client() as client:
             with pytest.raises(AwxError) as exc_info:

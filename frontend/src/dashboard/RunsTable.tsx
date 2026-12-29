@@ -2,7 +2,8 @@ import { Link, useNavigate } from 'react-router'
 import type { RunCard } from '../api/client'
 import type { SortKey, SortDir } from './useLogsState'
 import { Badge } from '../components/atoms/Badge'
-import { stCls } from '../components/atoms/status'
+import { isErr } from '../components/atoms/status'
+import { FailureLink } from './FailureLink'
 import { fmtDuration, shortTime } from '../components/atoms/format'
 
 interface Col { key: string; label: string; sort?: SortKey; align?: 'right' }
@@ -73,7 +74,7 @@ export function RunsTable({ items, scope, sort, dir, onSort }: {
           {items.map((r) => {
             const isAwx = !!r.controller_id
             const when = r.launched_at || r.log_time || r.created_at
-            const clean = r.counts.failed === 0 && r.counts.unreachable === 0 && r.counts.changed === 0
+            const clean = !isErr(r.status) && r.counts.failed === 0 && r.counts.unreachable === 0 && r.counts.changed === 0
             return (
               <tr
                 key={r.id}
@@ -82,7 +83,7 @@ export function RunsTable({ items, scope, sort, dir, onSort }: {
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-2)' }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
               >
-                <td className={stCls(r.status)} style={{ ...td, borderLeft: '3px solid var(--c)' }}>
+                <td style={td}>
                   <Badge status={r.status} />
                 </td>
                 <td style={{ ...td, maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -103,6 +104,7 @@ export function RunsTable({ items, scope, sort, dir, onSort }: {
                       {r.counts.failed > 0 && <Badge status="failed" count={r.counts.failed} withLabel={false} />}
                       {r.counts.unreachable > 0 && <Badge status="unreachable" count={r.counts.unreachable} withLabel={false} />}
                       {r.counts.changed > 0 && <Badge status="changed" count={r.counts.changed} withLabel={false} />}
+                      <FailureLink run={r} />
                     </span>
                   )}
                 </td>

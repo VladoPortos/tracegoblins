@@ -31,6 +31,13 @@ async def test_create_and_list_annotation_on_own_run(authed_client):
     assert len(items) == 1 and items[0]["id"] == a["id"]
 
 
+async def test_create_annotation_marked_resolved(authed_client):
+    rid = await _upload(authed_client)
+    r = await authed_client.post(f"/api/runs/{rid}/tasks/1/annotations",
+                                 json={"note": "Repaired", "resolved": True})
+    assert r.status_code == 201 and r.json()["resolved"] is True
+
+
 async def test_create_annotation_rejects_unknown_tag(authed_client):
     rid = await _upload(authed_client)
     r = await authed_client.post(f"/api/runs/{rid}/tasks/1/annotations",

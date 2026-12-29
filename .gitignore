@@ -41,6 +41,7 @@ htmlcov/
 #      AI/assistant instructions. Executable tests and E2E compose files are tracked. ----
 docs/
 reference/
+AGENTS.md
 CLAUDE.md
 .gitleaks.toml
 .planning/

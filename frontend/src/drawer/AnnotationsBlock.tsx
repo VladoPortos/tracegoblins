@@ -36,7 +36,7 @@ function AnnotationForm({
     setErr(null)
     const onError = (e: unknown) => setErr(errorMessage(e, 'Could not save this annotation.'))
     if (existing) update.mutate({ aid: existing.id, patch: { note, tags, links, resolved } }, { onSuccess: onDone, onError })
-    else create.mutate({ note, tags, links }, { onSuccess: onDone, onError })
+    else create.mutate({ note, tags, links, resolved }, { onSuccess: onDone, onError })
   }
 
   return (

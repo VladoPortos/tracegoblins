@@ -26,7 +26,7 @@
   --border-strong: #d2d9e3;
   --text: #181c23;
   --text-2: #5a6473;
-  --text-3: #8b94a3;
+  --text-3: #657185;
   --accent: oklch(0.58 0.17 var(--accent-h));
   --accent-weak: oklch(0.95 0.04 var(--accent-h));
   --accent-fg: #ffffff;
@@ -35,8 +35,8 @@
   --ok: #15a34a;        --ok-bg: #e8f6ec;    --ok-line:#bbe6c7;
   --changed: #c2710c;   --changed-bg:#fbf0dc; --changed-line:#f0d8a8;
   --skipped: #7b8595;   --skipped-bg:#eef1f5; --skipped-line:#dde3ea;
-  --unreachable:#d7382f;--unreachable-bg:#fbe9e7;--unreachable-line:#f2c4bf;
-  --failed:#d7382f;     --failed-bg:#fbe9e7;
+  --unreachable:#b82820;--unreachable-bg:#fbe9e7;--unreachable-line:#f2c4bf;
+  --failed:#b82820;     --failed-bg:#fbe9e7;
   --included:#2563eb;   --included-bg:#e7eefe; --included-line:#c5d6fb;
   --warn:#b8860b;
   --flow:#7c3aed; --flow-dim:#c4b0ee; --flow-glow:rgba(124,58,237,.30); --flow-soft:rgba(124,58,237,.08); --flow-line:rgba(124,58,237,.30); --decision-bg:rgba(37,99,235,.13);
@@ -55,7 +55,7 @@
   --border-strong: #38414f;
   --text: #e7eaf0;
   --text-2: #9aa4b3;
-  --text-3: #69727f;
+  --text-3: #8b96a7;
   --accent: oklch(0.72 0.15 var(--accent-h));
   --accent-weak: oklch(0.32 0.08 var(--accent-h));
   --accent-fg: #0d0f14;
@@ -228,3 +228,91 @@ body {
 .tnum { font-variant-numeric: tabular-nums; }
 .truncate { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @keyframes indeterminate { 0% { transform: translateX(-60%) } 100% { transform: translateX(260%) } }
+
+/* Preserve the map's working area as the host list grows. */
+.app-topbar {
+  position:relative; z-index:30; flex:none; min-height:56px; padding:0 18px;
+  background:var(--surface); border-bottom:1px solid var(--border);
+}
+.app-topbar nav { margin-left:8px; overflow-x:auto; scrollbar-width:thin; }
+.job-card { position:relative; min-width:0; }
+.job-heading { margin-bottom:12px; }
+.job-meta { font-size:11.5px; row-gap:4px; }
+.job-tags .chip { font-size:10.5px; max-width:100%; overflow-wrap:anywhere; }
+.job-card:hover, .job-card:focus-within { border-color:var(--border-strong); box-shadow:var(--shadow-2); }
+.job-title {
+  font-family:inherit; font-size:16px; background:none; border:0; padding:0; text-align:left;
+  color:var(--text); cursor:pointer; min-width:0;
+}
+.job-title::after { content:""; position:absolute; inset:0; border-radius:var(--r-lg); }
+.job-title:focus-visible::after, .failure-link:focus-visible, .recap-host:focus-visible,
+.task-row:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.failure-link {
+  display:inline-flex; position:relative; align-items:center; gap:5px; padding:5px 3px;
+  font-size:13px; font-weight:600; color:var(--unreachable); text-decoration:none; white-space:nowrap;
+}
+.job-card .failure-link { margin-left:auto; }
+.failure-link:hover { text-decoration:underline; text-underline-offset:3px; }
+.analysis-header { background:var(--surface); border-bottom:1px solid var(--border); flex:none; }
+.run-heading { padding:11px 18px; }
+.run-title { gap:2px; flex-basis:220px; }
+.run-title .h2 { font-size:16px; }
+.run-actions { flex-wrap:wrap; }
+.run-recap, .map-toolbar { padding:9px 18px; border-top:1px solid var(--border); }
+.run-recap { background:var(--surface-2); padding-block:5px; }
+.recap-host {
+  flex:none; width:194px; padding:5px 7px; background:none; border:1px solid transparent;
+  gap:4px; cursor:pointer; border-radius:var(--r-md);
+}
+.recap-host:hover { background:var(--surface); }
+.recap-host[aria-pressed=true] { border-color:var(--accent); background:var(--accent-weak); }
+.task-search { position:relative; width:min(230px,40vw); }
+.failure-nav { font-size:12px; font-weight:600; color:var(--unreachable); margin-inline-start:6px; }
+.failure-nav .tnum { margin-inline:4px; }
+.run-warning { padding:8px 18px; color:var(--text); background:var(--unreachable-bg); font-size:13px; }
+.map-body { position:relative; flex:1 1 auto; min-height:0; align-items:stretch; }
+.map-panel { overflow:auto; background:var(--surface); }
+.task-row { min-height:32px; }
+.map-error-label { color:var(--unreachable); font-weight:600; font-size:12px; }
+.task-drawer {
+  display:flex; flex-direction:column; height:100%; flex:none; max-width:60%;
+  background:var(--surface); border-left:1px solid var(--border);
+}
+.task-drawer > :first-child { max-height:40%; overflow:auto; flex:none; }
+.task-drawer .chip { max-width:100%; overflow-wrap:anywhere; }
+.task-drawer pre { max-height: min(36vh, 360px); overflow:auto; }
+@media (max-width: 900px) {
+  .app-topbar { flex-wrap:wrap; padding:6px 12px; row-gap:4px; }
+  .app-topbar nav { order:1; margin:0; flex:1 0 100%; max-width:100%; }
+  .run-actions { margin-left:auto; }
+  .recap-counts { display:none; }
+  .task-drawer { max-width:54%; }
+  .task-row .map-error-label { font-size:11px; }
+}
+@media (max-width: 720px) {
+  .app-topbar nav { justify-content:space-between; }
+  .app-topbar nav .btn { padding:7px 4px; }
+  .app-topbar nav svg { display:none; }
+  .log-tabs { max-width:100%; overflow-x:auto; }
+  .log-tabs button { white-space:nowrap; }
+  .log-tabs svg { display:none; }
+  .run-heading, .map-toolbar { padding:7px 10px; }
+  .run-title { flex-basis:150px; }
+  .run-actions { justify-content:space-between; width:100%; }
+  .run-actions .btn { font-size:12px; padding:6px; }
+  .run-recap { padding:2px 6px; }
+  .recap-host { width:164px; }
+  .task-search { flex:1 1 46%; }
+  .map-toolbar .grow { display:none; }
+  .map-toolbar .select { flex:1 1 43%; min-width:0; }
+  .map-toolbar .failure-nav { margin-left:auto; }
+  .map-toolbar .btn { min-height:32px; }
+  .analysis-header:has(+ .map-body .task-drawer) :is(.run-recap, .run-actions, .task-search, .map-toolbar > button, .map-toolbar > select) { display:none; }
+  .task-drawer { position:absolute; inset:0; max-width:100%; width:100% !important; z-index:4; border:0; }
+  .map-body:has(.task-drawer) .map-panel, .drawer-handle { display:none; }
+  .map-error-label { display:none; }
+}
+@media (max-height: 580px) {
+  .analysis-header { max-height:45vh; overflow-y:auto; }
+  .run-recap { display:none; }
+}

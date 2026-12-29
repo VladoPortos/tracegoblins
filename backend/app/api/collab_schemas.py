@@ -74,6 +74,7 @@ class AnnotationOut(BaseModel):
 
 
 class AnnotationCreate(BaseModel):
+    resolved: bool = False
     note: str = Field(default="", max_length=_NOTE_MAX)
     tags: list[str] = Field(default=[], max_length=_TAGS_MAX)
     links: list[AnnotationLink] = Field(default=[], max_length=_LINKS_MAX)

@@ -15,33 +15,46 @@ function fmtDur(seconds: number): string {
   return s > 0 ? `${m}m ${s}s` : `${m}m`
 }
 export interface Filters { host: string; errorsOnly: boolean; hideSkipped: boolean; query: string }
-export interface JumpTo { seq: number; nonce: number }
 
-function passFilter(t: TaskLean, f: Filters): boolean {
-  if (f.host && !(f.host in t.hosts)) return false
-  if (f.errorsOnly && !isErr(t.status)) return false
-  if (f.hideSkipped && t.status === 'skipped') return false
-  if (f.query) { const q = f.query.toLowerCase(); if (!((t.name + ' ' + (t.role || '')).toLowerCase().includes(q))) return false }
-  return true
+// Keep explicitly ignored results inspectable, including in the host-filtered map.
+export function ignoredFailure(task: TaskLean) {
+  if (!isErr(task.status) || !task.ignored_hosts?.length) return false
+  const ignored = new Set(task.ignored_hosts)
+  return Object.entries(task.hosts).every(([name, status]) => !isErr(status) || ignored.has(name))
+}
+
+// Use the selected host's outcome for rows, play bars, minimap and navigation.
+export function filterTasks(tasks: TaskLean[], f: Filters): TaskLean[] {
+  const query = f.query.trim().toLowerCase()
+  const visible: TaskLean[] = []
+  for (const task of tasks) {
+    if (f.host && !Object.hasOwn(task.hosts, f.host)) continue
+    const status = f.host ? task.hosts[f.host] : task.status
+    if (f.errorsOnly && !isErr(status)) continue
+    if (f.hideSkipped && status === 'skipped') continue
+    if (query && ![task.name, task.role, task.play_name].join(' ').toLowerCase().includes(query)) continue
+    visible.push(f.host ? { ...task, status, hosts: { [f.host]: status } } : task)
+  }
+  return visible
 }
 function statsOf(tasks: TaskLean[]) {
   const c: Record<string, number> = { ok: 0, changed: 0, skipped: 0, unreachable: 0, failed: 0, included: 0 }
   tasks.forEach((t) => { c[t.status] = (c[t.status] || 0) + 1 }); return c
 }
 type Item = { type: 'task'; task: TaskLean } | { type: 'skip'; tasks: TaskLean[]; count: number }
-function collapseSkipped(tasks: TaskLean[], f: Filters): Item[] {
+function collapseSkipped(tasks: TaskLean[], collapse: boolean): Item[] {
   const items: Item[] = []; let run: TaskLean[] = []
   const flush = () => {
     if (run.length >= 3) items.push({ type: 'skip', tasks: run.slice(), count: run.length })
     else run.forEach((t) => items.push({ type: 'task', task: t })); run = []
   }
-  tasks.forEach((t) => { if (t.status === 'skipped' && !f.errorsOnly) run.push(t); else { flush(); items.push({ type: 'task', task: t }) } })
+  tasks.forEach((t) => { if (t.status === 'skipped' && collapse) run.push(t); else { flush(); items.push({ type: 'task', task: t }) } })
   flush(); return items
 }
 interface Group { key: string; role: string | null; tasks: TaskLean[]; items: Item[]; stats: Record<string, number> }
-interface PlayVM { name: string; pi: number; groups: Group[]; stats: Record<string, number> }
+interface PlayVM { name: string; pi: number; tasks: TaskLean[]; groups: Group[]; stats: Record<string, number> }
 
-function buildPlays(tasks: TaskLean[], f: Filters): PlayVM[] {
+function buildPlays(tasks: TaskLean[], collapse: boolean): PlayVM[] {
   const plays: { name: string; tasks: TaskLean[] }[] = []
   let curPlay: { name: string; tasks: TaskLean[] } | null = null
   for (const t of tasks) {
@@ -49,45 +62,41 @@ function buildPlays(tasks: TaskLean[], f: Filters): PlayVM[] {
     curPlay.tasks.push(t)
   }
   return plays.map((play, pi) => {
-    const shownTasks = play.tasks.filter((t) => passFilter(t, f))
+    const shownTasks = play.tasks
     const groups: Group[] = []; let cur: Group | null = null
     shownTasks.forEach((t) => {
       const key = t.role || '·main'
       if (!cur || cur.key !== key) { cur = { key, role: t.role, tasks: [], items: [], stats: {} }; groups.push(cur) }
       cur.tasks.push(t)
     })
-    groups.forEach((g) => { g.items = collapseSkipped(g.tasks, f); g.stats = statsOf(g.tasks) })
-    return { name: play.name, pi, groups, stats: statsOf(shownTasks) }
+    groups.forEach((g) => { g.items = collapseSkipped(g.tasks, collapse); g.stats = statsOf(g.tasks) })
+    return { name: play.name, pi, tasks: shownTasks, groups, stats: statsOf(shownTasks) }
   })
 }
 
 type Hover = { seq: number; name: string; status: string; role: string | null; y: number }
 
-export function StatusMap({ tasks, filters, selected, onSelect, jumpTo }:
-  { tasks: TaskLean[]; filters: Filters; selected: number | null; onSelect: (seq: number) => void; jumpTo: JumpTo | null }) {
-  const plays = useMemo(() => buildPlays(tasks, filters), [tasks, filters])
+export function StatusMap({ tasks, searching, selected, onSelect }:
+  { tasks: TaskLean[]; searching: boolean; selected: number | null; onSelect: (seq: number) => void }) {
+  const plays = useMemo(() => buildPlays(tasks, !searching), [tasks, searching])
   const scrollRef = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<Hover | null>(null)
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
 
-  const playGroups = useMemo(() => plays.map((p) => ({ pi: p.pi, name: p.name,
-    tasks: p.groups.flatMap((g) => g.items.flatMap((it) => it.type === 'task' ? [{ ...it.task, _role: g.role }] : it.tasks.map((t) => ({ ...t, _role: g.role })))) })), [plays])
+  useEffect(() => {
+    const panel = scrollRef.current
+    const el = selected == null ? null : document.getElementById('smrow-' + selected)
+    if (!el || !panel) return
+    const top = el.getBoundingClientRect().top - panel.getBoundingClientRect().top
+    if (top < 38 || top + el.offsetHeight > panel.clientHeight)
+      panel.scrollTop += top - panel.clientHeight / 3
+  }, [selected, tasks])
 
-  const scrollToSeq = (seq: number) => {
-    const el = document.getElementById('smrow-' + seq)
-    if (el && scrollRef.current) {
-      // Respect the user's reduced-motion preference (jump instead of animate).
-      const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
-      scrollRef.current.scrollTo({ top: el.offsetTop - 120, behavior: reduce ? 'auto' : 'smooth' })
-    }
-  }
-  const jump = (seq: number) => { onSelect(seq); scrollToSeq(seq) }
-  useEffect(() => { if (jumpTo) scrollToSeq(jumpTo.seq) }, [jumpTo?.nonce])
-
-  const Row = ({ task, depth }: { task: TaskLean; depth: number }) => {
+  const row = (task: TaskLean, depth: number) => {
     const sel = selected === task.seq; const err = isErr(task.status)
     const hs = Object.entries(task.hosts)
     return (
-      <div id={'smrow-' + task.seq} onClick={() => onSelect(task.seq)} className="row gap2"
+      <div key={task.seq} id={'smrow-' + task.seq} onClick={() => onSelect(task.seq)} className="row gap2 task-row"
         role="button" tabIndex={0} aria-label={task.name} aria-pressed={sel}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(task.seq) } }}
         style={{ padding: '5px 10px', paddingLeft: 12 + depth * 14, cursor: 'pointer', borderRadius: 7,
@@ -95,17 +104,18 @@ export function StatusMap({ tasks, filters, selected, onSelect, jumpTo }:
         onMouseEnter={(e) => { if (!sel) e.currentTarget.style.background = 'var(--surface-2)' }}
         onMouseLeave={(e) => { if (!sel) e.currentTarget.style.background = 'transparent' }}>
         <span className="mono dim tnum" style={{ fontSize: 10.5, width: 30, textAlign: 'right', flex: 'none' }}>{task.seq}</span>
-        <span className="truncate" style={{ fontSize: 12.5, width: '42%', color: task.status === 'skipped' ? 'var(--text-3)' : 'var(--text)', fontWeight: err ? 600 : 400 }}>{task.name}</span>
+        <span className="truncate" title={task.name} style={{ fontSize: 13, flex: '1 1 50%', color: task.status === 'skipped' ? 'var(--text-3)' : 'var(--text)', fontWeight: err ? 600 : 400 }}>{task.name}</span>
         {task.duration_s != null && (
           <span className="mono dim tnum" title="Task duration (job_events)"
             style={{ fontSize: 10.5, flex: 'none', minWidth: 38, textAlign: 'right' }}>
             {fmtDur(task.duration_s)}
           </span>
         )}
-        <div className="row gap1 grow" style={{ justifyContent: 'flex-end' }}>
+        {err && <span className="map-error-label">{ignoredFailure(task) ? 'Ignored' : STATUS[task.status as keyof typeof STATUS].label}</span>}
+        <div className="row gap1 wrap" style={{ flex: '0 1 34%', justifyContent: 'flex-end' }}>
           {hs.length ? hs.map(([h, s]) => (
             <div key={h} title={h + ': ' + s} className={stCls(s) + (isErr(s) ? ' errpulse-cell' : '')}
-              style={{ height: 14, minWidth: hs.length > 2 ? 14 : 46, flex: hs.length > 2 ? 'none' : '0 1 70px', borderRadius: 4,
+              style={{ height: 16, minWidth: hs.length > 2 ? 14 : 46, flex: hs.length > 2 ? 'none' : '0 1 112px', borderRadius: 4,
                 background: 'var(--cb)', border: '1px solid var(--cl)', display: 'flex', alignItems: 'center', gap: 5, padding: '0 6px', overflow: 'hidden',
                 animation: isErr(s) ? 'errpulse-cell 1.7s ease-in-out infinite' : 'none' }}>
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--c)', flex: 'none' }} />
@@ -121,14 +131,14 @@ export function StatusMap({ tasks, filters, selected, onSelect, jumpTo }:
     <div className="row" style={{ height: '100%', gap: 0, alignItems: 'stretch', position: 'relative' }}>
       <div style={{ width: 46, flex: 'none', borderRight: '1px solid var(--border)', padding: '8px 0', overflow: 'auto', background: 'var(--surface-2)' }} onMouseLeave={() => setHover(null)}>
         <div className="eyebrow" style={{ fontSize: 8, textAlign: 'center', marginBottom: 6 }}>Map</div>
-        {playGroups.map((pg, pi) => (
+        {plays.map((pg, pi) => (
           <div key={pg.pi} className="col" style={{ alignItems: 'center' }}>
             {pi > 0 && <div style={{ width: '60%', height: 1, background: 'var(--border-strong)', margin: '6px 0' }} />}
             <div className="mono dim" style={{ fontSize: 8, marginBottom: 3, letterSpacing: '.04em' }}>{'P' + (pg.pi + 1)}</div>
             <div className="col" style={{ width: 26, gap: 0, borderRadius: 3, overflow: 'hidden' }}>
               {pg.tasks.map((t) => (
-                <button key={t.seq} onClick={() => jump(t.seq)} aria-label={t.name}
-                  onMouseEnter={(e) => setHover({ seq: t.seq, name: t.name, status: t.status, role: (t as TaskLean & { _role: string | null })._role, y: e.clientY })}
+                <button key={t.seq} onClick={() => onSelect(t.seq)} aria-label={'Jump to ' + t.name}
+                  onMouseEnter={(e) => setHover({ seq: t.seq, name: t.name, status: t.status, role: t.role, y: e.clientY })}
                   className={stCls(t.status) + (isErr(t.status) ? ' errpulse' : '')}
                   style={{ width: '100%', display: 'block', height: isErr(t.status) ? 5 : 3, background: 'var(--c)',
                     opacity: t.status === 'skipped' ? 0.42 : 1, border: 'none', cursor: 'pointer', padding: 0,
@@ -151,7 +161,7 @@ export function StatusMap({ tasks, filters, selected, onSelect, jumpTo }:
           <div style={{ fontSize: 12.5, fontWeight: 500, lineHeight: 1.4 }}>{hover.name}</div>
         </div>
       )}
-      <div ref={scrollRef} className="grow scroll" style={{ padding: '8px 8px 60px' }}>
+      <div ref={scrollRef} className="grow scroll" style={{ padding: '0 8px 60px' }}>
         {plays.map((play) => (
           <div key={play.pi} className="col" style={{ gap: 1, marginBottom: 6 }}>
             <div className="row gap2" style={{ padding: '8px 10px', position: 'sticky', top: 0, background: 'var(--surface)', zIndex: 2, borderBottom: '1px solid var(--border)' }}>
@@ -163,9 +173,18 @@ export function StatusMap({ tasks, filters, selected, onSelect, jumpTo }:
             {play.groups.map((g, gi) => (
               <div key={gi} className="col" style={{ gap: 1 }}>
                 {g.role && <div className="row gap2" style={{ padding: '4px 10px' }}><span className="mono" style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--accent)', textTransform: 'uppercase' }}>{roleLabel(g.role)}</span></div>}
-                {g.items.map((it, ii) => it.type === 'skip'
-                  ? <div key={'s' + ii} className="row gap2" style={{ padding: '4px 10px 4px 14px', color: 'var(--text-3)', fontSize: 11.5, fontStyle: 'italic' }}><span className="dot-status st-skipped" style={{ width: 6, height: 6 }} />{it.count + ' skipped'}</div>
-                  : <Row key={it.task.seq} task={it.task} depth={g.role ? 1 : 0} />)}
+                {g.items.map((it) => {
+                  const depth = g.role ? 1 : 0
+                  if (it.type === 'task') return row(it.task, depth)
+                  const start = it.tasks[0].seq
+                  if (expanded.has(start) || it.tasks.some(t => t.seq === selected))
+                    return it.tasks.map(t => row(t, depth))
+                  return <button key={'s' + start} className="btn sm btn-ghost muted"
+                    style={{ alignSelf: 'flex-start', marginLeft: 26 }}
+                    onClick={() => setExpanded(prev => new Set(prev).add(start))}>
+                    Show {it.count} skipped tasks
+                  </button>
+                })}
               </div>
             ))}
           </div>

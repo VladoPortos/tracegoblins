@@ -42,6 +42,7 @@ export type PathViewRef =
 
 export interface PathTree {
   run_id: string
+  iteration_result?: NodeResult | null
   view: PathViewRef
   nodes: PathNode[]
   edges: PathEdge[]
@@ -112,10 +113,11 @@ export function useNodeSource(id: string, nodeId: string | null, enabled = true)
   })
 }
 
-export function useRunTree(id: string, view: PathViewRef, iter = 0, includeNeverRun = false) {
+export function useRunTree(id: string, view: PathViewRef, iter = 0, includeNeverRun = false, host?: string) {
+  const loopHost = view.type === 'loop' ? host : undefined
   return useQuery<PathTree>({
-    queryKey: [...pathTreeKey(id, view, view.type === 'loop' ? iter : 0), includeNeverRun],
-    queryFn: () => pathSource.fetchTree(id, view, iter, includeNeverRun),
+    queryKey: [...pathTreeKey(id, view, view.type === 'loop' ? iter : 0), includeNeverRun, loopHost],
+    queryFn: () => pathSource.fetchTree(id, view, iter, includeNeverRun, loopHost),
     enabled: !!id,
     // keep the previous view's tree on screen while the next loads → no full-screen spinner flash
     // on every view switch / loop step (PATH2)

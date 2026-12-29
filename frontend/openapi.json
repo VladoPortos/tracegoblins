@@ -18,6 +18,11 @@
             "title": "Note",
             "type": "string"
           },
+          "resolved": {
+            "default": false,
+            "title": "Resolved",
+            "type": "boolean"
+          },
           "tags": {
             "default": [],
             "items": {
@@ -232,6 +237,7 @@
             "anyOf": [
               {
                 "contentMediaType": "application/octet-stream",
+                "format": "binary",
                 "type": "string"
               },
               {
@@ -271,6 +277,7 @@
           "files": {
             "items": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "type": "string"
             },
             "title": "Files",
@@ -2008,6 +2015,16 @@
             },
             "title": "Edges",
             "type": "array"
+          },
+          "iteration_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeResultOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "never_run_note": {
             "anyOf": [
@@ -3829,6 +3846,13 @@
             "title": "Hosts",
             "type": "object"
           },
+          "ignored_hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ignored Hosts",
+            "type": "array"
+          },
           "included_path": {
             "anyOf": [
               {
@@ -3901,6 +3925,7 @@
           "name",
           "status",
           "hosts",
+          "ignored_hosts",
           "items_count",
           "line_no",
           "output",
@@ -3929,6 +3954,13 @@
             },
             "title": "Hosts",
             "type": "object"
+          },
+          "ignored_hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ignored Hosts",
+            "type": "array"
           },
           "items_count": {
             "title": "Items Count",
@@ -3980,6 +4012,7 @@
           "name",
           "status",
           "hosts",
+          "ignored_hosts",
           "items_count",
           "line_no"
         ],
@@ -4527,7 +4560,7 @@
   },
   "info": {
     "title": "Tracegoblins",
-    "version": "0.1.0"
+    "version": "0.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -9750,6 +9783,22 @@
               "default": 0,
               "title": "Never Run",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Host"
             }
           },
           {

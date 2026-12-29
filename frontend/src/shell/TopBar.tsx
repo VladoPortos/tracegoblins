@@ -32,19 +32,18 @@ export function TopBar({ me }: { me: Me }) {
   )
 
   return (
-    <div className="row gap3" style={{ height: 56, flex: 'none', padding: '0 18px', borderBottom: '1px solid var(--border)', background: 'var(--surface)', position: 'relative', zIndex: 30 }}>
+    <div className="row gap3 app-topbar">
       <button className="row gap2" onClick={() => nav('/')} style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}>
         <span style={{ color: 'var(--accent)' }}><Glyph name="logo" size={22} /></span>
         <span style={{ fontWeight: 700, fontSize: 16, letterSpacing: '-.01em', color: 'var(--text)' }}>Tracegoblins</span>
-        <span className="chip" style={{ fontSize: 10.5 }}>M1</span>
       </button>
-      <div className="row gap1" style={{ marginLeft: 8 }}>
+      <nav className="row gap1" aria-label="Workspace">
         {navItem('/', 'Logs', 'inbox', loc.pathname === '/')}
         {navLink('/analytics', 'Analytics', 'chart', loc.pathname.startsWith('/analytics'))}
         {navLink('/kb', 'Knowledge base', 'sparkle', loc.pathname.startsWith('/kb'))}
         {navLink('/projects', 'Projects', 'folder', loc.pathname.startsWith('/projects'))}
         {me.role === 'admin' && navItem('/admin/users', 'Admin', 'users', loc.pathname.startsWith('/admin'))}
-      </div>
+      </nav>
       <div className="grow" />
       <button className="btn icon btn-ghost" aria-label="Toggle theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
         <Glyph name={theme === 'dark' ? 'sun' : 'moon'} size={17} />

@@ -72,7 +72,7 @@ import { TaskDrawer } from '../../drawer/TaskDrawer'
 import type { ComponentProps as _CPdrawer } from 'react'
 import type { TaskLean } from '../client'
 const _leanE5: TaskLean = {
-  seq: 0, play_name: '', role: null, name: '', status: 'failed', hosts: {},
+  seq: 0, play_name: '', role: null, name: '', status: 'failed', hosts: {}, ignored_hosts: [],
   items_count: 0, line_no: null, duration_s: null,
 }
 const _drawerProps: _CPdrawer<typeof TaskDrawer> = {

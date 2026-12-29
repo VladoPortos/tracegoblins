@@ -8,7 +8,7 @@ updates:
       actions:
         patterns: ["*"]
 
-  - package-ecosystem: pip # uv-managed Python deps (backend/pyproject.toml + uv.lock)
+  - package-ecosystem: uv # uv-managed Python deps (backend/pyproject.toml + uv.lock)
     directory: "/backend"
     schedule:
       interval: weekly

@@ -11,6 +11,7 @@ def test_override_adds_mock_awx_sidecar_and_pins_e2e_env():
     svc = data["services"]
     assert "mock-awx" in svc, "E2E override must add a mock-awx sidecar"
     mock = svc["mock-awx"]
+    assert "http://localhost:9100/api/v2/ping/" in mock["healthcheck"]["test"]
     assert "uvicorn" in " ".join(mock["command"]) if isinstance(mock["command"], list) else "uvicorn" in mock["command"]
     assert "tests.e2e.mock_awx_server:app" in (
         " ".join(mock["command"]) if isinstance(mock["command"], list) else mock["command"]

@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx
+import yaml
 
 DEFAULT_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 PAGE_SIZE = 200
-FINISHED_FILTER = "&not__status=running&not__status=pending&not__status=waiting&not__status=new"
 # Safety backstop: never import a partial event stream for a single job. A normal job has
 # hundreds-to-low-thousands of events; a pathological/hostile job could otherwise OOM the worker.
 MAX_JOB_EVENTS = 200_000
@@ -158,7 +158,15 @@ def _to_job_detail(job: dict) -> JobDetail:
             parsed = json.loads(raw_ev)
             extra_vars = parsed if isinstance(parsed, dict) else {}
         except json.JSONDecodeError:
-            extra_vars = {}
+            # AWX also accepts YAML. Keep the saved JSONB object finite and
+            # JSON-compatible, including dates decoded by PyYAML.
+            try:
+                if not any(isinstance(t, yaml.AliasToken) for t in yaml.scan(raw_ev)):
+                    parsed = yaml.safe_load(raw_ev)
+                    if isinstance(parsed, dict):
+                        extra_vars = json.loads(json.dumps(parsed, default=str, allow_nan=False))
+            except (yaml.YAMLError, ValueError, TypeError, RecursionError):
+                extra_vars = {}
     sf = job.get("summary_fields") or {}
     proj = sf.get("project") or {}
     jt = sf.get("job_template") or {}
@@ -231,12 +239,10 @@ class AwxClient:
         return {"version": version, "identity": identity}
 
     async def list_jobs(self, since_id: int) -> AsyncIterator[JobSummary]:
-        """Async-iterate finished type='job' jobs with id > since_id, oldest->newest.
+        """List jobs with id > since_id, including active jobs so sync can hold its cursor.
         Records the DRF `count` of the first page in `self.last_list_count` so a caller
         (sync_controller) can show an N/M progress total without an extra request."""
-        url: str | None = (
-            f"/api/v2/jobs/?id__gt={since_id}&order_by=id&page_size={PAGE_SIZE}{FINISHED_FILTER}"
-        )
+        url: str | None = f"/api/v2/jobs/?id__gt={since_id}&order_by=id&page_size={PAGE_SIZE}"
         self.last_list_count = None
         first = True
         while url is not None:

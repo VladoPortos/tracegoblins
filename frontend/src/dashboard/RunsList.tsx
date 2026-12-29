@@ -22,7 +22,7 @@ const EMPTY: Record<'mine' | 'shared' | 'team', { icon: string; title: string; s
 
 function Grid({ items }: { items: RunCard[] }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))', gap: 16 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 350px), 1fr))', gap: 16 }}>
       {items.map((r) => <JobCard key={r.id} run={r} />)}
     </div>
   )

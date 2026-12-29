@@ -39,7 +39,7 @@ async def _upload(client) -> str:
 # --- H1: AWX pagination must not follow `next` off-origin (token-leak guard) ----
 
 async def test_h1_pagination_off_origin_rejected():
-    from app.awx.client import FINISHED_FILTER, AwxClient, AwxError
+    from app.awx.client import AwxClient, AwxError
 
     base = "https://awx.example.com"
     page = {
@@ -48,7 +48,7 @@ async def test_h1_pagination_off_origin_rejected():
         "results": [{"id": 1, "status": "successful", "url": "/api/v2/jobs/1/", "summary_fields": {}}],
     }
     with respx.mock(base_url=base) as mock:
-        mock.get(f"/api/v2/jobs/?id__gt=0&order_by=id&page_size=200{FINISHED_FILTER}").mock(
+        mock.get("/api/v2/jobs/?id__gt=0&order_by=id&page_size=200").mock(
             return_value=httpx.Response(200, json=page)
         )
         async with AwxClient(base, "tok", verify_ssl=False) as client:
@@ -59,12 +59,12 @@ async def test_h1_pagination_off_origin_rejected():
 
 async def test_h1_pagination_same_origin_followed():
     """A same-origin absolute `next` is still followed (no false positive)."""
-    from app.awx.client import FINISHED_FILTER, AwxClient
+    from app.awx.client import AwxClient
 
     base = "https://awx.example.com"
-    nxt = f"{base}/api/v2/jobs/?id__gt=0&order_by=id&page_size=200&page=2{FINISHED_FILTER}"
+    nxt = f"{base}/api/v2/jobs/?id__gt=0&order_by=id&page_size=200&page=2"
     with respx.mock(base_url=base) as mock:
-        mock.get(f"/api/v2/jobs/?id__gt=0&order_by=id&page_size=200{FINISHED_FILTER}").mock(
+        mock.get("/api/v2/jobs/?id__gt=0&order_by=id&page_size=200").mock(
             return_value=httpx.Response(200, json={
                 "count": 2, "next": nxt,
                 "results": [{"id": 1, "status": "successful", "url": "/api/v2/jobs/1/", "summary_fields": {}}],

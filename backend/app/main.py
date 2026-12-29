@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from importlib.metadata import version
 
 from fastapi import APIRouter, FastAPI, Response, status
 from sqlalchemy import text
@@ -26,6 +27,7 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
+        version=version("tracegoblins"),
         lifespan=lifespan,
         docs_url="/api/docs" if settings.environment != "production" else None,
         # Disable the OpenAPI schema endpoint in production too (mirrors docs_url): a security-

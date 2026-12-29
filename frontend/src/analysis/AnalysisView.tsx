@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useRun, useRunTasks, useDeleteRun } from '../api/runs'
@@ -7,7 +7,7 @@ import { Badge } from '../components/atoms/Badge'
 import { HostBar } from '../components/atoms/HostBar'
 import { EmptyState } from '../components/atoms/EmptyState'
 import { FullScreenSpinner } from '../components/atoms/FullScreenSpinner'
-import { StatusMap, type Filters, type JumpTo } from './StatusMap'
+import { StatusMap, filterTasks, ignoredFailure, type Filters } from './StatusMap'
 import { TaskDrawer } from '../drawer/TaskDrawer'
 import { isErr } from '../components/atoms/status'
 import { shortTime } from '../components/atoms/format'
@@ -16,20 +16,23 @@ import { RunDiffModal } from './RunDiffModal'
 import { useMe } from '../api/queries'
 import { useDrawerWidth } from './useDrawerWidth'
 
+const initialFilters: Filters = { host: '', errorsOnly: false, hideSkipped: false, query: '' }
+
 export function AnalysisView() {
   const { id = '' } = useParams()
+  return <RunAnalysis key={id} id={id} />
+}
+
+function RunAnalysis({ id }: { id: string }) {
   const nav = useNavigate()
   const run = useRun(id)
   const tasksQ = useRunTasks(id)
   const del = useDeleteRun()
   const me = useMe()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [shareOpen, setShareOpen] = useState(false)
   const [diffOpen, setDiffOpen] = useState(false)
-  const [filters, setFilters] = useState<Filters>({ host: '', errorsOnly: false, hideSkipped: false, query: '' })
-  const [selected, setSelected] = useState<number | null>(null)
-  const [jumpTo, setJumpTo] = useState<JumpTo | null>(null)
-  const set = (p: Partial<Filters>) => setFilters((f) => ({ ...f, ...p }))
+  const [filters, setFilters] = useState<Filters>(initialFilters)
   const { width: drawerWidth, set: setDrawerWidth } = useDrawerWidth()
 
   const startDrag = (e: ReactPointerEvent) => {
@@ -37,39 +40,45 @@ export function AnalysisView() {
     const startX = e.clientX
     const startW = drawerWidth
     const onMove = (ev: PointerEvent) => setDrawerWidth(startW + (startX - ev.clientX))
-    const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp) }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
   }
 
   const tasks = tasksQ.data ?? []
   const hosts = useMemo(() => Array.from(new Set(tasks.flatMap((t) => Object.keys(t.hosts)))), [tasks])
-  const firstErr = useMemo(() => tasks.find((t) => isErr(t.status)), [tasks])
-  const selTask = useMemo(() => tasks.find((t) => t.seq === selected) ?? null, [tasks, selected])
-  const goFirstFail = () => { if (firstErr) { setSelected(firstErr.seq); setJumpTo({ seq: firstErr.seq, nonce: Date.now() }) } }
+  const visible = useMemo(() => filterTasks(tasks, filters), [tasks, filters])
+  const failures = useMemo(() => {
+    const all = visible.filter(t => isErr(t.status))
+    const unhandled = all.filter(t => !ignoredFailure(t))
+    return unhandled.length ? unhandled : all
+  }, [visible])
+  const taskParam = searchParams.get('task')
+  const selected = taskParam === 'first' ? failures[0]?.seq ?? null
+    : taskParam ? Number(taskParam) : null
+  const selTask = visible.find(t => t.seq === selected)
+  const position = failures.findIndex(t => t.seq === selected)
+  const select = (seq: number | null) => {
+    const params = new URLSearchParams(searchParams)
+    if (seq == null) params.delete('task')
+    else params.set('task', String(seq))
+    // Keep deep links current without making Back walk through every task.
+    setSearchParams(params, { replace: true })
+  }
+  const set = (patch: Partial<Filters>) => {
+    const next = { ...filters, ...patch }
+    const original = selected == null ? null : tasks.find(t => t.seq === selected)
+    if (original && !filterTasks([original], next).length) select(null)
+    setFilters(next)
+  }
   // Return to wherever the user came from (preserving the dashboard tab/source they were on);
   // fall back to the logs root for deep links / fresh tabs with no in-app history.
-  const goBack = () => { if (window.history.length > 1) nav(-1); else nav('/') }
-
-  // Reset per-run view state when navigating between runs while this view stays
-  // mounted (e.g. the diff modal's baseline link). Runs BEFORE the ?task deep-link
-  // effect below, so a ?task param on the new URL still applies after the reset.
-  useEffect(() => {
-    setSelected(null)
-    setJumpTo(null)
-    setDiffOpen(false)
-    setShareOpen(false)
-  }, [id])
-
-  const taskParam = searchParams.get('task')
-  useEffect(() => {
-    if (taskParam == null || tasks.length === 0) return
-    const seq = Number(taskParam)
-    if (!Number.isNaN(seq) && tasks.some((t) => t.seq === seq)) {
-      setSelected(seq)
-      setJumpTo({ seq, nonce: Date.now() })
-    }
-  }, [taskParam, tasks])
+  const goBack = () => { if (window.history.state?.idx > 0) nav(-1); else nav('/') }
 
   if (run.isPending || tasksQ.isPending) return <FullScreenSpinner />
   if (run.isError) return <EmptyState icon="alert" title="Run not found" sub="It may have been deleted or you don't have access." action={<button className="btn" onClick={() => nav('/')}>Back to logs</button>} />
@@ -77,56 +86,84 @@ export function AnalysisView() {
   const isOwner = !!me.data && d.owner_user_id === me.data.id
   // header time prefers AWX launch time, matching JobCard/RunsTable (ANALYSIS2)
   const when = d.launched_at || d.log_time
-  const errCount = (d.counts.unreachable || 0) + (d.counts.failed || 0)  // for the "errors only" empty state
+  const jobOnlyFailure = isErr(d.status) && !tasks.some(t => isErr(t.status))
 
   return (
     <div className="col" style={{ height: '100%', minWidth: 0 }}>
-      <div style={{ borderBottom: '1px solid var(--border)', background: 'var(--surface)' }}>
-        <div className="row gap3" style={{ padding: '12px 18px' }}>
+      <div className="analysis-header">
+        <div className="row gap2 wrap run-heading">
           <button className="btn icon btn-ghost" onClick={goBack} aria-label="Back"><Glyph name="chevL" size={18} /></button>
           <Badge status={d.status} />
-          <div className="col" style={{ gap: 1, minWidth: 0 }}>
-            <div className="row gap2"><span className="h2" style={{ fontSize: 16 }}>{d.template_name || 'Run'}</span>{d.job_id && <span className="mono dim" style={{ fontSize: 13 }}>{'#' + d.job_id}</span>}</div>
-            <div className="row gap2 mono" style={{ fontSize: 11, color: 'var(--text-3)' }}><Glyph name="clock" size={11} />{when ? shortTime(when) : 'uploaded ' + shortTime(d.created_at)}<span style={{ opacity: 0.4 }}>·</span>{d.task_count + ' tasks'}</div>
+          <div className="col grow run-title">
+            <div className="row gap2"><span className="h2 truncate" title={d.template_name || 'Run'}>{d.template_name || 'Run'}</span>{d.job_id && <span className="mono dim" style={{ fontSize: 13 }}>{'#' + d.job_id}</span>}</div>
+            <div className="row gap2 mono wrap muted" style={{ fontSize: 11 }}>
+              <span className="row gap1" title={when ? 'Run time' : 'Upload time'}>
+                <Glyph name={when ? 'clock' : 'upload'} size={11} />{shortTime(when || d.created_at)}
+              </span>
+              <span>{d.task_count + (d.task_count === 1 ? ' task' : ' tasks')}</span>
+            </div>
           </div>
-          <div className="grow" />
-          {firstErr && <button className="btn sm btn-danger" onClick={goFirstFail}><Glyph name="alert" size={14} />First failure</button>}
+          <div className="row gap1 run-actions">
           {d.template_name && <button className="btn sm btn-ghost" onClick={() => setDiffOpen(true)}><Glyph name="layers" size={14} />Diff vs last green</button>}
           <button className="btn sm btn-ghost" onClick={() => nav(`/runs/${id}/path`)}><Glyph name="map" size={14} />Path view</button>
           {isOwner && <button className="btn btn-ghost" onClick={() => setShareOpen(true)}><Glyph name="share" size={15} />Share</button>}
-          {isOwner && <button className="btn btn-danger" onClick={() => { if (confirm('Delete this run?')) del.mutate(id, { onSuccess: () => nav('/') }) }}><Glyph name="close" size={15} />Delete</button>}
+          {isOwner && <button className="btn icon btn-ghost" aria-label="Delete" title="Delete run" onClick={() => { if (confirm('Delete this run?')) del.mutate(id, { onSuccess: () => nav('/') }) }}><Glyph name="trash" size={15} /></button>}
+          </div>
         </div>
-        <div className="row gap4" style={{ padding: '10px 18px', borderTop: '1px solid var(--border)', background: 'var(--surface-2)', flexWrap: 'wrap' }}>
-          <div className="row gap3" style={{ flexWrap: 'wrap' }}>
+        {d.recap.length > 0 && <div className="row gap3 run-recap">
+          <div className="row grow gap3 scroll">
             {d.recap.map((r) => (
-              <div key={r.host} className="col" style={{ gap: 4, minWidth: 200 }}>
-                <div className="row gap2"><span className="mono truncate" style={{ fontSize: 11.5, fontWeight: 500, color: (r.unreachable || r.failed) ? 'var(--unreachable)' : 'var(--text)' }}>{r.host}</span><div className="grow" /><span className="mono dim tnum" style={{ fontSize: 10.5 }}>{'ok ' + r.ok}</span></div>
-                <HostBar recap={r as unknown as Record<string, number>} height={7} />
-              </div>
+              <button key={r.host} className="col recap-host" title={r.host} aria-pressed={filters.host === r.host}
+                aria-label={'Filter tasks for ' + r.host} onClick={() => set({ host: filters.host === r.host ? '' : r.host })}>
+                <span className="row gap2"><span className="mono truncate" style={{ fontSize: 11.5, fontWeight: 500, color: (r.unreachable || r.failed) ? 'var(--unreachable)' : 'var(--text)' }}>{r.host}</span><span className="grow" /><span className="mono muted tnum" style={{ whiteSpace: 'nowrap', fontSize: 10.5 }}>{(r.unreachable || r.failed) ? (r.unreachable + r.failed) + (r.unreachable + r.failed === 1 ? ' issue' : ' issues') : r.ok + ' ok'}</span></span>
+                <HostBar recap={r} height={7} />
+              </button>
             ))}
           </div>
-          <div className="grow" />
-          <div className="row gap1 wrap">{d.counts.failed > 0 && <Badge status="failed" count={d.counts.failed} />}{d.counts.unreachable > 0 && <Badge status="unreachable" count={d.counts.unreachable} />}{d.counts.changed > 0 && <Badge status="changed" count={d.counts.changed} />}{d.counts.ok > 0 && <Badge status="ok" count={d.counts.ok} />}{d.counts.skipped > 0 && <span className="chip">{d.counts.skipped + ' skipped'}</span>}</div>
-        </div>
-        <div className="row gap2" style={{ padding: '9px 18px', borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
+          <div className="row gap1 recap-counts">{d.counts.failed > 0 && <Badge status="failed" count={d.counts.failed} />}{d.counts.unreachable > 0 && <Badge status="unreachable" count={d.counts.unreachable} />}{d.counts.changed > 0 && <Badge status="changed" count={d.counts.changed} />}{d.counts.ok > 0 && <Badge status="ok" count={d.counts.ok} />}{d.counts.skipped > 0 && <span className="chip">{d.counts.skipped + ' skipped'}</span>}</div>
+        </div>}
+        <div className="row gap2 wrap map-toolbar">
           <div className="row gap2" style={{ color: 'var(--text-2)' }}><Glyph name="map" size={15} style={{ color: 'var(--accent)' }} /><span className="h3" style={{ fontSize: 13 }}>Status map</span></div>
+          {failures.length > 0 && (
+            <div className="row gap1 failure-nav" role="group" aria-label="Failure navigation">
+              {position < 0 ? (
+                <button className="btn sm btn-danger" onClick={() => select(failures[0].seq)}>
+                  <Glyph name="alert" size={14} />First failure
+                  {failures.length > 1 && <span className="tnum">({failures.length})</span>}
+                </button>
+              ) : (
+                <>
+                  <button className="btn sm icon" aria-label="Previous failure" disabled={position === 0}
+                    onClick={() => select(failures[position - 1].seq)}><Glyph name="chevL" size={15} /></button>
+                  <span className="tnum" aria-live="polite">Failure {position + 1} of {failures.length}</span>
+                  <button className="btn sm icon" aria-label="Next failure" disabled={position === failures.length - 1}
+                    onClick={() => select(failures[position + 1].seq)}><Glyph name="chevR" size={15} /></button>
+                </>
+              )}
+            </div>
+          )}
           <div className="grow" />
-          <div className="row" style={{ position: 'relative', width: 'min(230px,40vw)' }}><span style={{ position: 'absolute', left: 10, color: 'var(--text-3)', display: 'grid', placeItems: 'center', height: '100%' }}><Glyph name="search" size={14} /></span><input className="input" placeholder="Filter tasks…" value={filters.query} onChange={(e) => set({ query: e.target.value })} style={{ paddingLeft: 32, height: 34 }} /></div>
+          <div className="row task-search"><span style={{ position: 'absolute', left: 10, color: 'var(--text-3)', display: 'grid', placeItems: 'center', height: '100%' }}><Glyph name="search" size={14} /></span><input className="input" aria-label="Filter tasks" placeholder="Filter tasks…" value={filters.query} onChange={(e) => set({ query: e.target.value })} style={{ paddingLeft: 32, height: 34 }} /></div>
           <select className="select" style={{ width: 150, height: 34 }} value={filters.host} onChange={(e) => set({ host: e.target.value })} aria-label="Filter by host"><option value="">All hosts</option>{hosts.map((h) => <option key={h} value={h}>{h}</option>)}</select>
           <button className={'btn sm' + (filters.errorsOnly ? ' btn-primary' : ' btn-ghost')} aria-pressed={filters.errorsOnly} onClick={() => set({ errorsOnly: !filters.errorsOnly })}><Glyph name="alert" size={14} />Errors only</button>
           <button className={'btn sm' + (filters.hideSkipped ? ' btn-primary' : ' btn-ghost')} aria-pressed={filters.hideSkipped} onClick={() => set({ hideSkipped: !filters.hideSkipped })}><Glyph name="filter" size={14} />Hide skipped</button>
         </div>
       </div>
-      <div className="row" style={{ flex: '1 1 auto', minHeight: 0, alignItems: 'stretch' }}>
-        <div className="grow" style={{ minWidth: 0, background: 'var(--surface)' }}>
-          {filters.errorsOnly && errCount === 0
-            ? <EmptyState icon="check" title="No failures in this run" sub="Every task is ok, changed, or skipped. Turn off Errors only to see the full run." />
-            : <StatusMap tasks={tasks} filters={filters} selected={selected} onSelect={setSelected} jumpTo={jumpTo} />}
+      {jobOnlyFailure && !tasksQ.isError && <div className="run-warning" role="status">The run failed without a recorded task failure. Check the original job output.</div>}
+      <div className="row map-body">
+        <div className="grow map-panel">
+          {tasksQ.isError ? <EmptyState icon="alert" title="Couldn’t load tasks"
+            action={<button className="btn" onClick={() => void tasksQ.refetch()}>Retry tasks</button>} />
+            : !tasks.length ? <EmptyState icon="inbox" title="No tasks recorded" />
+            : !visible.length ? <EmptyState icon="search" title="No matching tasks"
+              action={<button className="btn" onClick={() => set(initialFilters)}>Clear filters</button>} />
+            : <StatusMap tasks={visible} searching={!!filters.query.trim()} selected={selected} onSelect={select} />}
         </div>
         {selTask && (
           <>
             <div
               role="separator"
+              className="drawer-handle"
               aria-orientation="vertical"
               aria-label="Resize details panel"
               onPointerDown={startDrag}
@@ -134,7 +171,7 @@ export function AnalysisView() {
               onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--border-strong)')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
             />
-            <TaskDrawer runId={id} lean={selTask} width={`${drawerWidth}px`} onClose={() => setSelected(null)} runOwnerId={d.owner_user_id ?? undefined} currentUserId={me.data?.id ?? ''} teams={me.data?.teams ?? []} isAdmin={me.data?.role === 'admin'} />
+            <TaskDrawer key={selTask.seq} runId={id} lean={selTask} host={filters.host} width={`${drawerWidth}px`} onClose={() => select(null)} runOwnerId={d.owner_user_id ?? undefined} currentUserId={me.data?.id ?? ''} teams={me.data?.teams ?? []} isAdmin={me.data?.role === 'admin'} />
           </>
         )}
       </div>
@@ -144,7 +181,8 @@ export function AnalysisView() {
           // Clear host/query filters so the jumped task's row is present in the map and the
           // scroll/highlight lands (errorsOnly/hideSkipped are status-based and let failures through).
           setFilters((f) => ({ ...f, host: '', query: '' }))
-          setSelected(seq); setJumpTo({ seq, nonce: Date.now() }); setDiffOpen(false)
+          select(seq)
+          setDiffOpen(false)
         }} />
     </div>
   )

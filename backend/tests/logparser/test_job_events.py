@@ -2,6 +2,46 @@ from app.logparser import parse_job_events
 from tests.fixtures.job_events_sample import SAMPLE_JOB_EVENTS
 
 
+def test_interleaved_results_follow_task_uuid_and_worst_loop_item():
+    def event(kind, task, **data):
+        return {"event": kind, "event_data": {"task_uuid": task, "task": task, **data}}
+
+    run = parse_job_events([
+        event("playbook_on_task_start", "install"),
+        event("runner_item_on_failed", "install", host="web", res={"msg": "no package"}),
+        event("playbook_on_task_start", "restart"),
+        event("runner_on_ok", "install", host="web", res={"changed": True}),
+        event("runner_on_failed", "install", host="db", res={"msg": "disk full"}),
+        event("runner_on_ok", "restart", host="db"),
+    ])
+    install, restart = run.plays[0].tasks
+    assert install.statuses == {"web": "failed", "db": "failed"}
+    assert "no package" in install.error and "disk full" in install.error
+    assert restart.statuses == {"db": "ok"} and restart.error is None
+
+
+def test_include_reads_actual_host_and_source():
+    run = parse_job_events([{
+        "event": "playbook_on_include",
+        "stdout": "\x1b[36mincluded: /runner/tasks.yml for web, cache => (item=x)\x1b[0m",
+        "event_data": {"included_file": "/runner/tasks.yml"},
+    }])
+    task = run.plays[0].tasks[0]
+    assert task.included_path == "/runner/tasks.yml"
+    assert task.statuses == {"web": "included", "cache": "included"}
+
+
+def test_ignore_errors_is_specific_to_a_host():
+    run = parse_job_events([
+        {"event": "playbook_on_task_start", "event_data": {"task": "probe"}},
+        {"event": "runner_on_failed", "event_data": {"host": "web", "ignore_errors": True}},
+        {"event": "runner_on_failed", "event_data": {"host": "db", "ignore_errors": False}},
+    ])
+    task = run.plays[0].tasks[0]
+    assert task.ignored_hosts == ["web"]
+    assert task.statuses == {"web": "failed", "db": "failed"}
+
+
 def test_tree_shape():
     run = parse_job_events(SAMPLE_JOB_EVENTS)
     assert run.task_count == 3 and len(run.plays) == 1

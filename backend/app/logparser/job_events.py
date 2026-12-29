@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from app.core import statuses
 from app.core.clock import parse_iso
+from app.logparser.failures import task_error
 from app.logparser.models import HostRecap, ParsedRun, ParsedTask, Play
+from app.logparser.stdout import RE_COLOR, RE_INCLUDED, include_hosts
 
 _TERMINAL = {
     "runner_on_ok": "ok",  # -> 'changed' if res.changed
@@ -52,28 +55,23 @@ def _res_blob(res: dict | None) -> str:
     return s
 
 
+@dataclass
+class _EventTask:
+    task: ParsedTask
+    started: datetime | None
+    errors: dict[str, str] = field(default_factory=dict)
+
+
 def parse_job_events(events: list[dict]) -> ParsedRun:
     run = ParsedRun()
     plays: list[Play] = []
     cur_play: Play | None = None
-    cur_task: ParsedTask | None = None
-    task_start: datetime | None = None
-    task_last: datetime | None = None
-    item_best: dict[str, str] = {}
-
-    def _close_task() -> None:
-        nonlocal cur_task, task_start, task_last, item_best
-        if cur_task is not None:
-            for h, st in item_best.items():
-                cur_task.statuses.setdefault(h, st)
-            if task_start and task_last and task_last >= task_start:
-                cur_task.duration_s = (task_last - task_start).total_seconds()
-        task_start = task_last = None
-        item_best = {}
+    current: _EventTask | None = None
+    by_uuid: dict[str, _EventTask] = {}
+    tasks: list[_EventTask] = []
 
     def _open_task(ed: dict, ev: dict, included: bool) -> None:
-        nonlocal cur_task, cur_play, task_start
-        _close_task()
+        nonlocal current, cur_play
         if cur_play is None:
             cur_play = Play(name=ed.get("play") or "")
             plays.append(cur_play)
@@ -82,9 +80,15 @@ def parse_job_events(events: list[dict]) -> ParsedRun:
         full = f"{role} : {name}" if role else name
         cur_task = ParsedTask(name=name, role=role, full=full, line=None)
         if included:
-            cur_task.statuses[ed.get("host") or "localhost"] = "included"
+            cur_task.included_path = ed.get("included_file") or None
+            match = RE_INCLUDED.match(RE_COLOR.sub("", ev.get("stdout") or "").strip())
+            hosts = include_hosts(match.group("host")) if match else [_host(ev) or "localhost"]
+            cur_task.statuses = dict.fromkeys(hosts, "included")
         cur_play.tasks.append(cur_task)
-        task_start = _ts(ev)
+        current = _EventTask(cur_task, _ts(ev))
+        tasks.append(current)
+        if not included and ed.get("task_uuid"):
+            by_uuid[ed["task_uuid"]] = current
 
     for ev in events:
         et = _norm(ev.get("event", ""))
@@ -93,10 +97,9 @@ def parse_job_events(events: list[dict]) -> ParsedRun:
             run.warnings += 1
             continue
         if et == "playbook_on_play_start":
-            _close_task()
             cur_play = Play(name=ed.get("play") or ed.get("name") or "")
             plays.append(cur_play)
-            cur_task = None
+            current = None
             continue
         if et in ("playbook_on_task_start", "playbook_on_handler_task_start"):
             _open_task(ed, ev, included=False)
@@ -104,43 +107,42 @@ def parse_job_events(events: list[dict]) -> ParsedRun:
         if et == "playbook_on_include":
             _open_task(ed, ev, included=True)
             continue
-        if et in _TERMINAL:
-            if cur_task is None:
+        if et in _TERMINAL or et in _ITEM:
+            # With strategy=free a slower host may finish after the next task
+            # starts. Only fall back to sequence for streams without UUIDs.
+            key = ed.get("task_uuid")
+            state = by_uuid.get(key) if key and by_uuid else current
+            if state is None:
                 continue
+            task = state.task
             host = _host(ev) or "localhost"
             res = ed.get("res") or {}
-            status = _TERMINAL[et]
+            status = _ITEM[et] if et in _ITEM else _TERMINAL[et]
             if status == "ok" and res.get("changed"):
                 status = "changed"
-            cur_task.statuses[host] = status
-            if status in statuses.FAIL_STATUSES:
-                cur_task.error = _res_blob(res)
-            elif res:
-                cur_task.output = _res_blob(res)
-            run.warnings += len(res.get("warnings", []) or [])
-            task_last = _ts(ev) or task_last
-            continue
-        if et in _ITEM:
-            if cur_task is None:
-                continue
-            res = ed.get("res") or {}
-            host = _host(ev) or "localhost"
-            st = _ITEM[et]
-            if st == "ok" and res.get("changed"):
-                st = "changed"
-            cur_task.items += 1
-            if statuses.rank(st) >= statuses.rank(item_best.get(host, "skipped")):
-                item_best[host] = st
-            if st == "failed":
-                cur_task.error = cur_task.error or _res_blob(res)
-            task_last = _ts(ev) or task_last
+            task.statuses[host] = statuses.worst(task.statuses.get(host, "skipped"), status)
+            if (status in statuses.FAIL_STATUSES and ed.get("ignore_errors") is True
+                    and host not in task.ignored_hosts):
+                task.ignored_hosts.append(host)
+            if et in _ITEM:
+                task.items += 1
+            else:
+                run.warnings += len(res.get("warnings", []) or [])
+            if status in statuses.FAIL_STATUSES and res:
+                # Prefer the actual item failure over a generic loop summary.
+                state.errors.setdefault(host, _res_blob(res))
+            elif et in _TERMINAL and res:
+                task.output = _res_blob(res)
+            ended = _ts(ev)
+            if state.started and ended and ended >= state.started:
+                task.duration_s = max(task.duration_s or 0, (ended - state.started).total_seconds())
             continue
         if et == "playbook_on_stats":
-            _close_task()
             run.recap = _build_recap(ed)
             continue
 
-    _close_task()
+    for state in tasks:
+        state.task.error = task_error(state.errors)
     run.plays = plays
     run.task_count = sum(len(p.tasks) for p in plays)
     return run

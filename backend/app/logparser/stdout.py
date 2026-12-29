@@ -4,6 +4,7 @@ import json
 import re
 
 from app.core import statuses
+from app.logparser.failures import task_error
 from app.logparser.models import HostRecap, ParsedMeta, ParsedRun, ParsedTask, Play
 
 RE_PLAY = re.compile(r"^PLAY \[(?P<name>.*)\] \*+\s*$")
@@ -13,11 +14,12 @@ RE_INCLUDED = re.compile(r"^included: (?P<inc>\S+) for (?P<host>.+?)\s*$")
 RE_STATUS = re.compile(
     r"^(?P<verb>ok|changed|skipping|failed|fatal|ignoring|unreachable): "
     r"\[(?P<host>[^\]]+)\](?P<rest>.*)$")
-RE_ITEM = re.compile(r"=> \(item=")
+RE_ITEM = re.compile(r"^\s*(?:=>\s*)?\(item=")
+RE_COLOR = re.compile(r"\x1b\[[0-9;:]*m")
 RE_JSONOPEN = re.compile(r"=> \{\s*$")
 RE_RECAP_LINE = re.compile(r"^(?P<host>\S+)\s*:\s*(?P<rest>.*\bok=\d+.*)$")
 RE_WARN = re.compile(r"^\[(?:DEPRECATION )?WARNING\]")
-RE_FATALJSON = re.compile(r"=> (\{.*\})\s*$")
+RE_FATALJSON = re.compile(r"=> (\{.*\})\s*$", re.DOTALL)
 RE_META = {
     "template": re.compile(r'Job Template Name:\s*(.+?)\s*"'),
     "job_id": re.compile(r'Job Id:\s*(.+?)\s*"'),
@@ -29,6 +31,10 @@ STATUS_NORM = {"skipping": "skipped"}
 META_TASK_NAME = "Display AWX job info"
 
 
+def include_hosts(raw: str) -> list[str]:
+    return [h.partition(" -> ")[0] for h in raw.partition(" => (item=")[0].split(", ")]
+
+
 def _extract_error(line: str) -> str | None:
     m = RE_FATALJSON.search(line)
     if not m:
@@ -38,7 +44,11 @@ def _extract_error(line: str) -> str | None:
     except ValueError:
         return m.group(1)[:OUTPUT_CAP]
     msg = data.get("msg")
-    return msg if isinstance(msg, str) else m.group(1)[:OUTPUT_CAP]
+    if isinstance(msg, str) and msg.strip() and not any(data.get(k) for k in ("stderr", "module_stderr", "stdout", "results")):
+        return msg
+    # Prioritize the useful diagnostics over long invocation metadata.
+    detail = {k: data[k] for k in ("msg", "rc", "stderr", "module_stderr", "stdout", "exception", "reason", "results") if k in data}
+    return json.dumps(detail or data, ensure_ascii=False)[:64_000]
 
 
 def parse_stdout(text: str) -> ParsedRun:
@@ -52,15 +62,39 @@ def parse_stdout(text: str) -> ParsedRun:
     in_meta_task = False
     capturing = False
     out_lines: list[str] = []
+    errors: dict[str, str] = {}
+    error_host: str | None = None
+    last_failed_host: str | None = None
+    error_lines: list[str] = []
+
+    def finish_error() -> None:
+        nonlocal error_host
+        if error_host is not None:
+            raw = "\n".join(error_lines)
+            errors.setdefault(error_host, _extract_error(raw) or raw[:OUTPUT_CAP])
+            error_host = None
+            error_lines.clear()
 
     def close_task() -> None:
-        nonlocal cur_task, capturing, out_lines
+        nonlocal cur_task, capturing, out_lines, last_failed_host
+        last_failed_host = None
+        finish_error()
         if cur_task is not None:
             cur_task.output = "\n".join(out_lines)[:OUTPUT_CAP]
+            cur_task.error = task_error(errors)
+        errors.clear()
         cur_task, capturing, out_lines = None, False, []
 
     for idx, line in enumerate(text.split("\n")):
         lineno = idx + 1
+        line = RE_COLOR.sub("", line).rstrip("\r")
+        if error_host is not None:
+            if line.startswith((" ", "\t", "}")):
+                error_lines.append(line)
+                if line.startswith("}"):
+                    finish_error()
+                continue
+            finish_error()
 
         if RE_WARN.match(line):
             warnings += 1
@@ -108,25 +142,40 @@ def parse_stdout(text: str) -> ParsedRun:
         if m and cur_task is not None:
             inc, host = m.group("inc"), m.group("host")
             if inc.startswith("/"):
-                cur_task.statuses[host] = "included"
+                for target in include_hosts(host):
+                    cur_task.statuses[target] = "included"
                 cur_task.included_path = inc
             capturing = False
+            continue
+
+        if line.strip() == "...ignoring" and cur_task and last_failed_host:
+            if last_failed_host not in cur_task.ignored_hosts:
+                cur_task.ignored_hosts.append(last_failed_host)
+            last_failed_host = None
             continue
 
         m = RE_STATUS.match(line)
         if m and cur_task is not None:
             verb, host, rest = m.group("verb"), m.group("host"), m.group("rest")
+            host = host.partition(" -> ")[0]
             is_item = bool(RE_ITEM.search(rest))
             if verb == "fatal":
                 st = "unreachable" if "UNREACHABLE!" in line else "failed"
-                if cur_task.error is None:
-                    cur_task.error = _extract_error(line)
             elif verb in ("unreachable", "failed"):
                 st = verb
             elif verb == "ignoring":
                 st = "failed"
+                if host not in cur_task.ignored_hosts:
+                    cur_task.ignored_hosts.append(host)
             else:
                 st = STATUS_NORM.get(verb, verb)
+            last_failed_host = host if st in statuses.FAIL_STATUSES else None
+            if st in statuses.FAIL_STATUSES and host not in errors:
+                if RE_JSONOPEN.search(line):
+                    error_host = host
+                    error_lines.append("=> {")
+                elif error := _extract_error(line):
+                    errors[host] = error
             if is_item:
                 cur_task.items += 1
                 # worst item wins (XMOD1): a failed/unreachable item must override an earlier ok —

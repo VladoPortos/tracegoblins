@@ -64,7 +64,7 @@ def build_run_from_parsed(
     awx_workflow_name: str | None = None,
 ) -> tuple[Run, list[Task]]:
     """The M2 mapping: seq 1..N over plays/tasks, status=pt.dominant(), literal-worst
-    run status (unreachable>failed>changed>ok, else ok), recap=[asdict(r)...]. Returns
+    task status and recap-aware run outcome, recap=[asdict(r)...]. Returns
     an unflushed Run + its Tasks (caller sets run_id after flush)."""
     tasks: list[Task] = []
     seq = 0
@@ -78,6 +78,7 @@ def build_run_from_parsed(
                 name=pt.name,
                 status=pt.dominant(),
                 hosts=dict(pt.statuses),
+                ignored_hosts=pt.ignored_hosts,
                 items_count=pt.items,
                 output=pt.output or None,
                 error=pt.error,
@@ -92,6 +93,13 @@ def build_run_from_parsed(
     run_status = next(
         (s for s in ("unreachable", "failed", "changed", "ok") if s in task_statuses), "ok"
     )
+    # A handled failure remains inspectable on the map. Only a complete
+    # recap covering the failing hosts can establish that the job recovered.
+    if run_status in {"unreachable", "failed"} and parsed.recap:
+        failing = {h for task in tasks for h, s in task.hosts.items() if s in {"failed", "unreachable"}}
+        handled = {r.host for r in parsed.recap if r.rescued or r.ignored}
+        if failing <= handled and not any(r.failed or r.unreachable for r in parsed.recap):
+            run_status = "changed" if any(r.changed for r in parsed.recap) else "ok"
     if awx_job_status in {"failed", "error", "canceled"} and run_status in {"ok", "changed"}:
         run_status = "failed"
 
@@ -106,7 +114,7 @@ def build_run_from_parsed(
         awx_user=awx_user,
         log_time=log_time,
         status=run_status,
-        host_count=len(parsed.recap),
+        host_count=len(parsed.recap) or len({h for t in tasks for h in t.hosts}),
         task_count=parsed.task_count,
         warnings_count=parsed.warnings,
         recap=[asdict(r) for r in parsed.recap],

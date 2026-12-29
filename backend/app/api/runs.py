@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.collab_schemas import AnnotationCreate, AnnotationOut, CommentCreate, CommentOut, MentionableUser, ShareCreate, ShareOut
 from app.api.deps import CurrentUser, DbSession, GatedUser
 from app.core import statuses
+from app.logparser.failures import result_text
 from app.api.path_schemas import (
     EnterToOut, NodeResultOut, NodeResultsPageOut, NodeSourceOut, PathEdgeOut, PathNodeOut,
     PathTreeOut, PathViewOut, RunInputsOut,
@@ -506,7 +507,7 @@ async def list_tasks(run: VisibleRun, db: DbSession):
     rows = (await db.execute(
         select(
             Task.seq, Task.play_name, Task.role, Task.name, Task.status,
-            Task.hosts, Task.items_count, Task.line_no, Task.duration_s,
+            Task.hosts, Task.ignored_hosts, Task.items_count, Task.line_no, Task.duration_s,
         ).where(Task.run_id == run.id).order_by(Task.seq)
     )).all()
     return [task_to_lean(r) for r in rows]
@@ -684,11 +685,17 @@ async def _prep_forks(db, run, mapped: list[PathNodeOut], view_nodes: list[RunNo
     return taken_map
 
 
+def _node_result(r: RunNodeResult) -> NodeResultOut:
+    return NodeResultOut(host=r.host, item_index=r.item_index, item_value=r.item_value,
+                         status=r.status, changed=r.changed, output=result_text(r.result or {}),
+                         skip_reason=r.skip_reason or r.false_condition, duration_s=r.duration_s)
+
+
 @router.get("/{run_id}/tree", response_model=PathTreeOut,
             response_model_by_alias=True)
 async def get_run_tree(run: VisibleRun, db: DbSession,
                        root: str | None = Query(None), iter: int = Query(0, ge=0),
-                       never_run: int = Query(0)):
+                       never_run: int = Query(0), host: str | None = Query(None)):
     all_nodes = (await db.execute(
         select(RunNode).where(RunNode.run_id == run.id).order_by(RunNode.counter)
     )).scalars().all()
@@ -712,29 +719,33 @@ async def get_run_tree(run: VisibleRun, db: DbSession,
                                         RunNodeResult.item_index.isnot(None))
             .order_by(RunNodeResult.item_index, RunNodeResult.host)
         )).scalars().all()
+        # Keep the same step numbers even when a host didn't run an item.
+        item_indices = sorted({r.item_index for r in all_rows})
         by_item: dict[int, RunNodeResult] = {}
         for r in all_rows:
+            if host and r.host != host:
+                continue
             cur = by_item.get(r.item_index)
             if cur is None or statuses.rank(r.status) > statuses.rank(cur.status):
                 by_item[r.item_index] = r
-        results = [by_item[k] for k in sorted(by_item)]
-        sel = results[iter] if 0 <= iter < len(results) else None
+        sel = by_item.get(item_indices[iter]) if iter < len(item_indices) else None
         val = sel.item_value if sel is not None else None
-        st = sel.status if sel is not None else loop.status
-        host = sel.host if sel is not None else None
-        item_sub = f"iteration {iter + 1}" + (f" · {host}" if host else "")
+        st = sel.status if sel is not None else "never_run"
+        selected_host = sel.host if sel is not None else host
+        item_sub = f"iteration {iter + 1}" + (f" · {selected_host}" if selected_host else "")
+        loop_status = max((r.status for r in by_item.values()), key=statuses.rank, default="never_run")
         loop_ok = sum(r.status in statuses.GREEN_STATUSES for r in by_item.values())  # PATH1
         loop_fail = sum(r.status in statuses.FAIL_STATUSES for r in by_item.values())
         nodes = [
             PathNodeOut(id="loopRoot", type="loop", label=loop.name, sub=_sub_for(loop),
-                        status=loop.status, item_count=loop.item_count or None,
+                        status=loop_status, item_count=loop.item_count or None,
                         ok_count=loop_ok, fail_count=loop_fail),
             PathNodeOut(id="item", type="item", label=f'= "{val}"' if val is not None else "item",
                         sub=item_sub, status="ok", result_node_id=root),
             PathNodeOut(id="task", type="task", label=loop.action or loop.name,
                         sub=(f'name="{val}"' if val is not None else None), status=st,
                         action=loop.action, host_count=loop.host_count or None,
-                        task_path=loop.task_path),
+                        task_path=loop.task_path, result_node_id=root),
             PathNodeOut(id="result", type="result", label="result", sub=st, status=st,
                         result_node_id=root),  # FE2: query the real loop node's per-iteration results
         ]
@@ -742,7 +753,7 @@ async def get_run_tree(run: VisibleRun, db: DbSession,
                  PathEdgeOut(from_="item", to="task", branch=None),
                  PathEdgeOut(from_="task", to="result", branch=None)]
         return PathTreeOut(run_id=str(run.id), view=PathViewOut(type="loop", id=root),
-                           nodes=nodes, edges=edges)
+                           nodes=nodes, edges=edges, iteration_result=_node_result(sel) if sel else None)
 
     # container view: children of `root`
     if root is not None and root in by_id:
@@ -805,14 +816,7 @@ async def get_node_results(run: VisibleRun, node_id: str, db: DbSession,
         .offset(offset).limit(limit)
     )).scalars().all()
 
-    def _out(r: RunNodeResult) -> NodeResultOut:
-        res = r.result or {}
-        output = res.get("msg") or res.get("stdout") or (json.dumps(res) if res else None)
-        return NodeResultOut(host=r.host, item_index=r.item_index, item_value=r.item_value,
-                             status=r.status, changed=r.changed, output=output,
-                             skip_reason=r.skip_reason or r.false_condition, duration_s=r.duration_s)
-
-    return NodeResultsPageOut(results=[_out(r) for r in rows], total=total or 0)
+    return NodeResultsPageOut(results=[_node_result(r) for r in rows], total=total or 0)
 
 
 @router.get("/{run_id}/inputs", response_model=RunInputsOut)
@@ -972,7 +976,7 @@ async def create_annotation(
                             detail="Annotation must have a note, a tag, or a link")
     a = Annotation(
         run_id=run.id, task_seq=seq, author_user_id=user.id,
-        note=payload.note, tags=tags, links=links,
+        note=payload.note, tags=tags, links=links, resolved=payload.resolved,
     )
     db.add(a)
     await write_audit(db, action="annotation_create", actor_id=user.id,

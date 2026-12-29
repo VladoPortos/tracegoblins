@@ -20,7 +20,7 @@ services:
       db:
         condition: service_healthy
       mock-awx:
-        condition: service_started
+        condition: service_healthy
 
   db:
     environment:
@@ -39,4 +39,9 @@ services:
     volumes:
       - ./backend/tests:/app/tests:ro
     expose: ["9100"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9100/api/v2/ping/"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped

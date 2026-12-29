@@ -120,6 +120,18 @@ def test_awx_terminal_failure_does_not_override_unreachable_task():
     assert run.status == "unreachable"
 
 
+@pytest.mark.parametrize("outcome", ["ignored", "rescued"])
+def test_handled_failure_preserves_task_detail_but_run_is_green(outcome):
+    from app.logparser import parse_stdout
+    parsed = parse_stdout(
+        'TASK [probe] ***\nfatal: [a]: FAILED! => {"msg":"expected error"}\n'
+        f'PLAY RECAP ***\na : ok=2 changed=1 failed=0 unreachable=0 {outcome}=1\n'
+    )
+    run, tasks = build_run_from_parsed(parsed, source="upload", owner_user_id=None,
+                                       team_id=None, template_name=None, awx_user=None, log_time=None)
+    assert run.status == "changed" and tasks[0].status == "failed"
+
+
 def test_parse_log_time():
     dt = _parse_log_time("2026-06-02 17:43:42 UTC")
     assert dt is not None and dt.tzinfo == timezone.utc and dt.hour == 17

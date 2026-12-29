@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useNavigate, useLocation } from 'react-router'
 import { AuthLayout } from './AuthLayout'
 import { Field } from '../components/atoms/Field'
 import { Glyph } from '../components/atoms/Glyph'
@@ -8,8 +7,6 @@ import { useLoginVerify } from '../api/mfa'
 import { ApiError } from '../api/client'
 
 export function LoginPage() {
-  const nav = useNavigate()
-  const loc = useLocation() as { state?: { from?: string } }
   const login = useLogin()
   const verify = useLoginVerify()
 
@@ -30,9 +27,7 @@ export function LoginPage() {
         if (res && typeof res === 'object' && 'mfa_required' in res) {
           setError(null)
           setStep('code')
-          return
         }
-        nav(loc.state?.from ?? '/', { replace: true })
       },
       onError: (err) => setError(err instanceof ApiError && err.status === 429
         ? 'Too many attempts. Try again later.' : 'Invalid email or password.'),
@@ -43,7 +38,6 @@ export function LoginPage() {
     e.preventDefault()
     setError(null)
     verify.mutate({ code }, {
-      onSuccess: () => nav(loc.state?.from ?? '/', { replace: true }),
       onError: (err) => setError(err instanceof ApiError && err.status === 429
         ? 'Too many attempts. Try again later.' : 'Invalid code. Try again or use a recovery code.'),
     })

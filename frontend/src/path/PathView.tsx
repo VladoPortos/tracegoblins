@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router'
 import { useRun } from '../api/runs'
 import { useRunTree } from '../api/path'
+import { Glyph } from '../components/atoms/Glyph'
 import type { PathViewRef, PathNode } from '../api/path'
 import { FullScreenSpinner } from '../components/atoms/FullScreenSpinner'
 import { layoutTree } from './layout'
@@ -42,7 +43,8 @@ export function PathView() {
   // View navigation state lives here so we can pass it to useRunTree before
   // the controller is initialized (avoids a circular deps problem between
   // ctrl.view → tree → layout → ctrl).
-  const [view, setView] = useState<PathViewRef>({ type: 'main' })
+  const [trail, setTrail] = useState<{ view: PathViewRef; label: string }[]>([])
+  const view: PathViewRef = trail.at(-1)?.view ?? { type: 'main' }
   const [iter, setIter] = useState(0)
   const [animKind, setAnimKind] = useState<'in' | 'out'>('in')
   const [animKey, setAnimKey] = useState(0)
@@ -50,7 +52,7 @@ export function PathView() {
   const animTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Drive tree fetch from view state.
-  const tree = useRunTree(id, view, iter, showNeverRun)
+  const tree = useRunTree(id, view, iter, showNeverRun, hostScope === 'all' ? undefined : hostScope)
 
   // Build a map of branchKey → taken_hosts from the current tree's fork branch nodes.
   // A fork branch node has node.branch != null and node.taken_hosts set by the backend.
@@ -100,18 +102,17 @@ export function PathView() {
     animTimerRef.current = setTimeout(() => setAnimate(false), 400)
   }, [])
 
-  const [enteredLabel, setEnteredLabel] = useState<string | null>(null)
   const enter = useCallback((target: { type: 'container' | 'loop'; id: string }, label?: string) => {
-    setView(target as PathViewRef)
-    setEnteredLabel(label ?? null)   // human label for the breadcrumb crumb (PATH6)
+    setTrail(prev => [...prev, { view: target, label: label || target.id }])
     setIter(0)
     setAnimKind('in')
     setSelectedId(null)
     triggerAnim()
   }, [triggerAnim])
 
-  const exitTo = useCallback((ref: PathViewRef) => {
-    setView(ref)
+  const exitTo = useCallback((depth: number) => {
+    setTrail(prev => prev.slice(0, depth))
+    setIter(0)
     setAnimKind('out')
     setSelectedId(null)
     triggerAnim()
@@ -133,26 +134,7 @@ export function PathView() {
     return tree.data.nodes.filter(n => !n.never_run && n.type !== 'when').length
   }, [tree.data, view.type])
 
-  // Breadcrumb array: root always present; container/loop add a second crumb.
-  const breadcrumb = useMemo(() => {
-    const crumbs: { key: string; label: string; exitRef: PathViewRef | null }[] = [
-      { key: 'root', label: run.data?.template_name || 'Run', exitRef: { type: 'main' } },
-    ]
-    if (view.type === 'container') {
-      crumbs.push({ key: 'container', label: enteredLabel || view.id, exitRef: null })
-    } else if (view.type === 'loop') {
-      // Derive breadcrumb label from the loop root node in the tree; fall back to the view id.
-      const loopNode = tree.data?.nodes.find(n => n.type === 'loop')
-      const loopLabel = loopNode
-        ? `${loopNode.label}${loopTotal != null ? ` \xd7${loopTotal}` : ''}`
-        : view.id
-      crumbs.push({ key: 'loop', label: loopLabel, exitRef: null })
-    }
-    return crumbs.map((c, i) => {
-      const last = i === crumbs.length - 1
-      return { key: c.key, label: c.label, sep: !last, last, exitRef: last ? null : c.exitRef }
-    })
-  }, [view, run.data, tree.data, loopTotal, enteredLabel])
+  const breadcrumb = [run.data?.template_name || 'Run', ...trail.map(entry => entry.label)]
 
   let viewHint = ''
   if (view.type === 'main') viewHint = 'execution order \xb7 left → right'
@@ -266,27 +248,21 @@ export function PathView() {
         data-testid="path-breadcrumb"
         style={{
           display: 'flex', alignItems: 'center', gap: 7,
-          padding: '0 16px', height: 38,
+          padding: '0 16px', height: 38, overflowX: 'auto', whiteSpace: 'nowrap',
           background: 'var(--canvas, var(--bg))',
           borderBottom: '1px solid var(--border)',
           flexShrink: 0, zIndex: 5,
         }}
       >
-        {breadcrumb.map((c) => (
-          <span key={c.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <span
-              data-testid={c.last ? undefined : `crumb-${c.key}`}
-              onClick={c.last ? undefined : () => c.exitRef && exitTo(c.exitRef)}
-              style={{
-                fontFamily: 'var(--font-mono)', fontSize: 12,
-                fontWeight: c.last ? 600 : 500,
-                color: c.last ? 'var(--text)' : 'var(--flow)',
-                cursor: c.last ? 'default' : 'pointer',
-              }}
-            >
-              {c.label}
-            </span>
-            {c.sep && <span style={{ color: 'var(--dim)', fontSize: 11 }}>›</span>}
+        {breadcrumb.map((label, depth) => (
+          <span key={depth} className="row gap1 mono" style={{ fontSize: 12 }}>
+            {depth === trail.length ? <strong aria-current="page">{label}</strong> : (
+              <>
+                <button className="btn sm btn-ghost" data-testid={depth ? 'crumb-container' : 'crumb-root'}
+                  onClick={() => exitTo(depth)} style={{ color: 'var(--flow)' }}>{label}</button>
+                <Glyph name="chevR" size={12} />
+              </>
+            )}
           </span>
         ))}
         <div style={{ flex: 1 }} />
@@ -347,10 +323,11 @@ export function PathView() {
           <PathStepper iter={iter} total={loopTotal} onStep={step} />
         )}
         {showInputs && <InputsPanel runId={id} />}
-        {selectedNode && (
+        {selectedNode && !tree.isPlaceholderData && (
           <PathDrawer
             runId={id}
             node={selectedNode}
+            iterationResult={tree.data?.iteration_result}
             iter={iter}
             hostScope={hostScope}
             reduced={reduced}

@@ -6,10 +6,11 @@ import type { PathTree, NodeResultsPage, RunInputs, PathViewRef, NodeSource } fr
 
 export interface NodeResultsOpts { host?: string; status?: string; offset?: number; limit?: number }
 
-export function fetchTree(runId: string, view: PathViewRef, iter = 0, includeNeverRun = false): Promise<PathTree> {
+export function fetchTree(runId: string, view: PathViewRef, iter = 0, includeNeverRun = false, host?: string): Promise<PathTree> {
   const params = new URLSearchParams()
   if (view.type === 'container' || view.type === 'loop') params.set('root', view.id)
   if (view.type === 'loop') params.set('iter', String(iter))
+  if (view.type === 'loop' && host) params.set('host', host)
   if (includeNeverRun && view.type !== 'loop') params.set('never_run', '1')
   const qs = params.toString()
   return apiFetch<PathTree>(`/runs/${runId}/tree${qs ? `?${qs}` : ''}`)

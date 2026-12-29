@@ -17,13 +17,11 @@ export function Dashboard() {
     <PageShell>
         <div className="row gap4" style={{ alignItems: 'flex-end', marginBottom: 22, flexWrap: 'wrap' }}>
           <div className="grow">
-            <div className="eyebrow" style={{ marginBottom: 6 }}>Workspace</div>
             <h1 className="h1">Job logs</h1>
-            <p className="muted" style={{ fontSize: 13.5, marginTop: 4 }}>Triage AWX / Ansible runs and spot what broke on the Status Map.</p>
           </div>
           <button className="btn btn-primary" onClick={() => setUpload(true)}><Glyph name="upload" size={16} />Upload log</button>
         </div>
-        <div className="seg" style={{ marginBottom: 20 }}>
+        <div className="seg log-tabs" style={{ marginBottom: 20 }}>
           {tabs.map(([id, label, ic]) => (
             <button key={id} aria-pressed={tab === id} onClick={() => setTab(id as Tab)}><Glyph name={ic} size={14} />{label}</button>
           ))}

@@ -136,7 +136,7 @@ function SkipBox({ reason }: { reason: string }) {
 interface Detail {
   title: string
   module: string
-  status: PathStatus | string
+  status: PathStatus
   hostText: string
   args: ArgRow[]
   outputLabel?: string
@@ -210,17 +210,13 @@ function detailFor(node: PathNode, iter: number, hostScope: HostScopeId, iterRes
     const cc = node.child_count ?? 0
     return {
       title: node.label,
-      module: `role · ${cc} tasks`,
+      module: `${node.type} · ${cc} steps`,
       status: node.status,
-      hostText: hostCountText(node, hostScope),
-      args: [
-        ['role', node.label],
-        ['tasks', String(cc)],
-        ['result', `${node.ok_count ?? cc} ok`],
-      ],
+      hostText: hostCountText(node, 'all'),
+      args: [[node.type, node.label], ['steps', String(cc)], ['result', STATUS_LABEL[node.status]]],
       outputLabel: 'Summary',
       output: cc > 0
-        ? `${cc} task${cc === 1 ? '' : 's'} in sub-flow. Enter to inspect.`
+        ? `${cc} step${cc === 1 ? '' : 's'} in sub-flow. Enter to inspect.`
         : 'Enter to view the sub-flow.',
       duration: node.duration_s != null ? `${node.duration_s}s` : undefined,
     }
@@ -250,7 +246,7 @@ function detailFor(node: PathNode, iter: number, hostScope: HostScopeId, iterRes
       title: 'result',
       module: node.action ?? (node.sub ?? 'task'),
       status,
-      hostText: `iteration ${iter + 1}`,
+      hostText: `iteration ${iter + 1}` + (iterResult ? ' · ' + iterResult.host : ''),
       outputLabel: isFail ? 'Error' : 'Output',
       output: iterResult?.output ?? undefined,
       duration: iterResult?.duration_s != null ? `${iterResult.duration_s}s` : undefined,
@@ -258,28 +254,27 @@ function detailFor(node: PathNode, iter: number, hostScope: HostScopeId, iterRes
     }
   }
 
-  // generic task
-  const isFail = node.status === 'failed' || node.status === 'unreachable'
+  // Use the same host and iteration as the diagram, including the actual error.
+  const status = iterResult?.status ?? node.status
+  const isFail = status === 'failed' || status === 'unreachable'
   const module = node.action ?? (node.sub ? `ansible.builtin.${node.sub}` : 'task')
 
-  // Output: for failed tasks show a generic message (real output comes from NodeResults in future);
-  // for ok/changed tasks summarise the host count. No hardcoded node IDs or host names.
-  let output: string | undefined
-  if (isFail) {
+  let output = iterResult?.output ?? undefined
+  if (!output && isFail) {
     const fc = node.fail_count
     output = fc != null && fc > 0 ? `Task failed on ${fc} host${fc === 1 ? '' : 's'}.` : 'Task failed.'
-  } else if (node.status !== 'skipped') {
+  } else if (!output && !iterResult && (status === 'ok' || status === 'changed')) {
     const hc = node.host_count
     output = hc != null ? `ok: ${hc} host${hc === 1 ? '' : 's'}` : undefined
   }
 
-  const skipReason = node.status === 'skipped' ? (node.condition ? `when: ${node.condition}` : "Conditional 'when' evaluated to false") : undefined
+  const skipReason = status === 'skipped' ? iterResult?.skip_reason ?? (node.condition ? `when: ${node.condition}` : 'Skipped') : undefined
 
   return {
     title: node.label,
     module,
-    status: node.status,
-    hostText: hostCountText(node, hostScope),
+    status,
+    hostText: iterResult ? 'host: ' + iterResult.host : hostCountText(node, hostScope),
     args: node.sub ? [['module', node.sub]] : [],
     outputLabel: isFail ? 'Error' : 'Result',
     output,
@@ -312,6 +307,7 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
 
 export interface PathDrawerProps {
   runId: string
+  iterationResult?: NodeResult | null
   node: PathNode
   iter: number
   hostScope: HostScopeId
@@ -353,20 +349,18 @@ function CodeTab({ node, args, onViewSource }: { node: PathNode; args: ArgRow[];
   )
 }
 
-export function PathDrawer({ runId, node, iter, hostScope, reduced, onClose, onEnter, onViewSource }: PathDrawerProps) {
-  // Loop leaves (item/result) carry per-iteration detail; fetch via the data seam.
-  // Their ids are synthetic ("item"/"result"), so query the REAL loop node_id carried in
-  // result_node_id (FE2) — otherwise no RunNodeResult matches and the output never renders.
-  // Pass offset=iter&limit=1 so the API returns exactly the result for this iteration.
-  const isLoopLeaf = node.type === 'result' || node.type === 'item'
-  const resultsId = node.result_node_id ?? node.id
-  const nodeResults = useNodeResults(runId, resultsId, { offset: iter, limit: 1 }, isLoopLeaf)
-  const iterResult = nodeResults.data?.results?.[0] ?? null
-
-  const d = detailFor(node, iter, hostScope, iterResult)
+export function PathDrawer({ runId, node, iter, iterationResult, hostScope, reduced, onClose, onEnter, onViewSource }: PathDrawerProps) {
+  const scoped = hostScope !== 'all'
+  const plain = node.type === 'task' && !node.never_run && !node.result_node_id
+  const fetchResult = plain && (scoped || node.status === 'failed' || node.status === 'unreachable')
+  const nodeResults = useNodeResults(runId, node.id,
+    scoped ? { host: hostScope, limit: 1 } : { status: node.status, limit: 1 }, fetchResult)
+  const result = node.result_node_id ? iterationResult : nodeResults.data?.results[0]
+  const missing = plain && scoped && !result
+  const d = detailFor(missing ? { ...node, status: 'never_run' } : node, iter, hostScope, result ?? null)
   const docUrl = moduleDocUrl(node.action)
   const glyph = nodeGlyph(node)
-  const glyphColor = nodeGlyphColor(node)
+  const glyphColor = nodeGlyphColor({ ...node, status: d.status })
   const isFail = d.status === 'failed' || d.status === 'unreachable'
 
   // Tab state: reset to 'details' whenever a new node is selected
@@ -437,7 +431,9 @@ export function PathDrawer({ runId, node, iter, hostScope, reduced, onClose, onE
 
             {/* Status pill + host text */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <StatusPill status={d.status} />
+              {fetchResult && nodeResults.isPending ? <span role="status">Loading result…</span>
+                : fetchResult && nodeResults.isError ? <button className="btn sm" onClick={() => void nodeResults.refetch()}>Retry result</button>
+                : missing ? <span>No result recorded</span> : <StatusPill status={d.status} />}
               <span className="mono" style={{ fontSize: 11.5, color: 'var(--dim)' }}>{d.hostText}</span>
             </div>
 

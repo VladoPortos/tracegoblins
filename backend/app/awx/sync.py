@@ -152,13 +152,8 @@ async def sync_controller(db: AsyncSession, controller: AwxController) -> SyncRe
                     controller.sync_total = getattr(client, "last_list_count", None)
                 controller.sync_current_job = str(job.id)
 
-                # Belt-and-suspenders: skip any job that is not in a terminal state
-                # (successful/failed/error/canceled). AWX rarely returns non-terminal
-                # jobs through a finished-filter query, but a 'new' job with no events
-                # could slip through. Record it as the cursor floor so the persisted cursor is
-                # held below this id (see _durable_cursor) — otherwise a higher-id terminal job
-                # later in this ascending window would advance the cursor past it and it would be
-                # permanently lost instead of re-evaluated on the next sync.
+                # Active jobs hold the cursor back. Never fetch their partial
+                # events, even when a higher-numbered job is already finished.
                 if job.status not in _TERMINAL_STATUSES:
                     pending_floor = job.id if pending_floor is None else min(pending_floor, job.id)
                     controller.sync_done = (controller.sync_done or 0) + 1
@@ -166,13 +161,10 @@ async def sync_controller(db: AsyncSession, controller: AwxController) -> SyncRe
                     continue
 
                 # dedupe by (controller_id, awx_job_id)
-                exists = await db.scalar(
-                    select(Run.id).where(
-                        Run.controller_id == controller.id,
-                        Run.awx_job_id == str(job.id),
-                    ).limit(1)
-                )
-                if exists is not None:
+                existing_run = select(Run.id).where(
+                    Run.controller_id == controller.id, Run.awx_job_id == str(job.id),
+                ).limit(1)
+                if await db.scalar(existing_run) is not None:
                     skipped += 1
                     max_id = max(max_id, job.id)
                     controller.sync_done = (controller.sync_done or 0) + 1
@@ -223,6 +215,10 @@ async def sync_controller(db: AsyncSession, controller: AwxController) -> SyncRe
                     # refresh it before any later write.
                     await db.rollback()
                     await db.refresh(controller)
+                    # A failed task or node insert is not a duplicate job.
+                    # Stop here so the next sync can retry it.
+                    if await db.scalar(existing_run) is None:
+                        raise
                     skipped += 1
                     max_id = max(max_id, job.id)
                     controller.sync_done = (controller.sync_done or 0) + 1
@@ -289,7 +285,7 @@ async def sync_controller(db: AsyncSession, controller: AwxController) -> SyncRe
         await db.commit()
         return SyncResult(
             controller_id=str(controller.id), status="error",
-            imported=imported, skipped=skipped, last_synced_job_id=max_id, error=str(e),
+            imported=imported, skipped=skipped, last_synced_job_id=controller.last_synced_job_id, error=str(e),
         )
     except Exception as e:
         # Any UNEXPECTED failure (parser / DB / runtime) must NOT leave the controller pinned
@@ -313,7 +309,7 @@ async def sync_controller(db: AsyncSession, controller: AwxController) -> SyncRe
             logger.exception("failed to record error status for controller %s", controller.id)
         return SyncResult(
             controller_id=str(controller.id), status="error",
-            imported=imported, skipped=skipped, last_synced_job_id=max_id, error=str(e),
+            imported=imported, skipped=skipped, last_synced_job_id=_durable_cursor(), error=str(e),
         )
     finally:
         # Release on the dedicated lock connection (the lock rode this backend the whole time)

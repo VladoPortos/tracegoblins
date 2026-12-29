@@ -1316,6 +1316,11 @@ export interface components {
              */
             note: string;
             /**
+             * Resolved
+             * @default false
+             */
+            resolved: boolean;
+            /**
              * Tags
              * @default []
              */
@@ -1977,6 +1982,7 @@ export interface components {
         PathTreeOut: {
             /** Edges */
             edges: components["schemas"]["PathEdgeOut"][];
+            iteration_result?: components["schemas"]["NodeResultOut"] | null;
             /** Never Run Note */
             never_run_note?: string | null;
             /** Nodes */
@@ -2506,6 +2512,8 @@ export interface components {
             hosts: {
                 [key: string]: string;
             };
+            /** Ignored Hosts */
+            ignored_hosts: string[];
             /** Included Path */
             included_path: string | null;
             /** Items Count */
@@ -2533,6 +2541,8 @@ export interface components {
             hosts: {
                 [key: string]: string;
             };
+            /** Ignored Hosts */
+            ignored_hosts: string[];
             /** Items Count */
             items_count: number;
             /** Line No */
@@ -5442,6 +5452,7 @@ export interface operations {
                 root?: string | null;
                 iter?: number;
                 never_run?: number;
+                host?: string | null;
             };
             header?: never;
             path: {

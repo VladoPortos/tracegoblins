@@ -95,6 +95,7 @@ class Task(Base):
     name: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16))
     hosts: Mapped[dict[str, str]] = mapped_column(JSONB, default=dict)
+    ignored_hosts: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
     items_count: Mapped[int] = mapped_column(Integer, default=0)
     output: Mapped[str | None] = mapped_column(Text, default=None)
     error: Mapped[str | None] = mapped_column(Text, default=None)

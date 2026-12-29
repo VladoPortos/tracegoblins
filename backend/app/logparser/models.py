@@ -37,6 +37,7 @@ class ParsedTask:
     error: str | None = None
     included_path: str | None = None
     duration_s: float | None = None  # job_events only; None for stdout
+    ignored_hosts: list[str] = field(default_factory=list)
 
     def dominant(self) -> str:
         vals = set(self.statuses.values())

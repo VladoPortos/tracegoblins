@@ -39,9 +39,41 @@ function JsonBlock({ raw }: { raw: string }) {
     </div>
   )
 }
-function ErrorBlock({ raw }: { raw: string }) {
-  let msg = raw; try { const o = JSON.parse(raw); msg = o.msg || raw } catch { /* keep raw */ }
-  msg = msg.replace(/\\r/g, '').replace(/\\n/g, '\n')
+function diagnostic(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return JSON.stringify(value, null, 2)
+  const result = value as Record<string, unknown>
+  const parts = new Set<string>()
+  for (const key of ['msg', 'stderr', 'module_stderr', 'stdout', 'reason', 'exception']) {
+    const text = result[key]
+    if (text) parts.add(typeof text === 'string' ? text : JSON.stringify(text, null, 2))
+  }
+  if (typeof result.rc === 'number') parts.add('Exit code ' + result.rc)
+  if (Array.isArray(result.results)) {
+    for (const item of result.results) {
+      if (item?.failed || item?.unreachable) parts.add(diagnostic(item))
+    }
+  }
+  return parts.size ? Array.from(parts).join('\n') : JSON.stringify(result, null, 2)
+}
+
+function failureText(raw: string, host: string): string {
+  try {
+    const data = JSON.parse(raw)
+    if (data?.host_errors && typeof data.host_errors === 'object') {
+      return Object.entries(data.host_errors)
+        .filter(([name]) => !host || host === name)
+        .map(([name, error]) => name + '\n' + failureText(String(error), ''))
+        .join('\n\n') || 'No failure detail recorded for this host.'
+    }
+    return diagnostic(data)
+  } catch {
+    return raw.replace(/\\r/g, '').replace(/\\n/g, '\n')
+  }
+}
+
+function ErrorBlock({ raw, host }: { raw: string; host: string }) {
+  const msg = failureText(raw, host)
   return (
     <div className="col" style={{ gap: 6 }}>
       <div className="row gap2"><Glyph name="alert" size={14} style={{ color: 'var(--unreachable)' }} /><span className="eyebrow" style={{ color: 'var(--unreachable)' }}>Failure detail</span></div>
@@ -50,19 +82,19 @@ function ErrorBlock({ raw }: { raw: string }) {
   )
 }
 
-export function TaskDrawer({ runId, lean, width, onClose, runOwnerId = '', currentUserId = '', teams = [], isAdmin = false }: { runId: string; lean: TaskLean; width: string; onClose: () => void; runOwnerId?: string; currentUserId?: string; teams?: TeamBrief[]; isAdmin?: boolean }) {
+export function TaskDrawer({ runId, lean, host = '', width, onClose, runOwnerId = '', currentUserId = '', teams = [], isAdmin = false }: { runId: string; lean: TaskLean; host?: string; width: string; onClose: () => void; runOwnerId?: string; currentUserId?: string; teams?: TeamBrief[]; isAdmin?: boolean }) {
   const full = useTask(runId, lean.seq)
-  const t = full.data ?? lean
+  const t = lean
   const [promoteOpen, setPromoteOpen] = useState(false)
   return (
-    <div style={{ width, flex: 'none', borderLeft: '1px solid var(--border)', background: 'var(--surface)', display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <aside className="task-drawer" aria-label="Task details" style={{ width }}>
       <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
         <div className="row gap2" style={{ marginBottom: 10 }}>
           <span className="mono dim tnum" style={{ fontSize: 11 }}>{'#' + t.seq}</span>
           <div className="grow" /><Badge status={t.status} />
           <button className="btn icon sm btn-ghost" onClick={onClose} aria-label="Close"><Glyph name="close" size={16} /></button>
         </div>
-        <div className="h2" style={{ fontSize: 15, lineHeight: 1.35, marginBottom: 8 }}>{t.name}</div>
+        <div className="h2" style={{ fontSize: 15, lineHeight: 1.35, marginBottom: 8, overflowWrap: 'anywhere' }}>{t.name}</div>
         <div className="row gap1 wrap" style={{ fontSize: 11 }}>
           <span className="chip"><Glyph name="layers" size={11} />{t.play_name || 'play'}</span>
           {t.role && <span className="chip mono" style={{ color: 'var(--accent)' }}>{roleLabel(t.role)}</span>}
@@ -72,16 +104,25 @@ export function TaskDrawer({ runId, lean, width, onClose, runOwnerId = '', curre
       </div>
       <div className="scroll grow" style={{ padding: 16 }}>
         <div className="col" style={{ gap: 18 }}>
+          {full.isPending && <span role="status" className="muted">Loading task details…</span>}
+          {full.isError && <div role="alert" className="row gap2 wrap">
+            Couldn’t load task details.
+            <button className="btn sm" onClick={() => void full.refetch()}>Retry details</button>
+          </div>}
+          {isErr(t.status) && full.data?.error && <ErrorBlock raw={full.data.error} host={host} />}
           {Object.keys(t.hosts).length > 0 && (
             <div className="col" style={{ gap: 7 }}>
               <span className="eyebrow">Hosts</span>
-              {Object.entries(t.hosts).map(([h, s]) => (
-                <div key={h} className="row gap2"><StatusDot status={s} size={8} /><span className="mono truncate grow" style={{ fontSize: 12.5 }}>{h}</span><Badge status={s} /></div>
+              {Object.entries(t.hosts).sort((a, b) => Number(isErr(b[1])) - Number(isErr(a[1]))).map(([h, s]) => (
+                <div key={h} className="row gap2">
+                  <StatusDot status={s} size={8} /><span className="mono truncate grow" style={{ fontSize: 12.5 }}>{h}</span>
+                  {isErr(s) && t.ignored_hosts?.includes(h) && <span className="chip">Ignored</span>}
+                  <Badge status={s} />
+                </div>
               ))}
             </div>
           )}
-          {full.data?.error && <ErrorBlock raw={full.data.error} />}
-          {full.data?.output && <JsonBlock raw={full.data.output} />}
+          {full.data?.output && (!host || Object.keys(full.data.hosts).length === 1) && <JsonBlock raw={full.data.output} />}
           {full.data?.included_path && <div className="col" style={{ gap: 5 }}><span className="eyebrow">Includes file</span><code className="mono" style={{ fontSize: 11.5, color: 'var(--accent)', wordBreak: 'break-all' }}>{full.data.included_path}</code></div>}
           <div className="hr" />
           <AnnotationsBlock runId={runId} seq={lean.seq} currentUserId={currentUserId} runOwnerId={runOwnerId} />
@@ -93,6 +134,6 @@ export function TaskDrawer({ runId, lean, width, onClose, runOwnerId = '', curre
       {isErr(lean.status) && (
         <PromoteKbModal open={promoteOpen} onOpenChange={setPromoteOpen} runId={runId} seq={lean.seq} teams={teams} isAdmin={isAdmin} />
       )}
-    </div>
+    </aside>
   )
 }

@@ -110,6 +110,71 @@ async def _controller(db, *, last_synced_job_id=None) -> AwxController:
     return c
 
 
+async def test_real_job_listing_keeps_slow_earlier_job_in_sync_window(db, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+    from app.awx.client import AwxClient
+
+    controller = await _controller(db, last_synced_job_id=100)
+    jobs = {101: "running", 102: "successful"}
+
+    async def get_json(self, url):
+        params = parse_qs(urlsplit(url).query)
+        rows = [{"id": n, "name": "Deploy", "status": state, "url": f"/jobs/{n}/"}
+                for n, state in jobs.items() if n > int(params["id__gt"][0])
+                and state not in params.get("not__status", [])]
+        return {"results": rows, "count": len(rows)}
+
+    async def events(self, job_id):
+        assert jobs[job_id] != "running"
+        return _events()
+
+    monkeypatch.setattr(AwxClient, "_get_json", get_json)
+    monkeypatch.setattr(AwxClient, "get_job_events", events)
+    monkeypatch.setattr(AwxClient, "get_job_detail", FakeAwxClient.get_job_detail)
+    monkeypatch.setattr(AwxClient, "list_projects", FakeAwxClient.list_projects)
+    first = await sync_controller(db, controller)
+    assert first.imported == 1 and first.last_synced_job_id == 100
+    jobs[101] = "failed"
+    second = await sync_controller(db, controller)
+    assert second.imported == 1 and second.skipped == 1 and second.last_synced_job_id == 102
+
+
+async def test_serial_play_repeated_uuids_keep_both_batches(db, monkeypatch):
+    from sqlalchemy import select
+    from app.models import RunNodeResult
+
+    c = await _controller(db)
+    events = []
+    for host in ("web1", "web2"):
+        events.extend([
+            {"event": "playbook_on_play_start", "event_data": {"play_uuid": "p"}},
+            {"event": "playbook_on_task_start", "event_data": {"task_uuid": "t", "task": "deploy"}},
+            {"event": "runner_on_ok", "event_data": {"task_uuid": "t", "host": host}},
+        ])
+    _patch_client(monkeypatch, [_job(1)], {1: events})
+    result = await sync_controller(db, c)
+    assert result.imported == 1 and result.skipped == 0
+    rows = (await db.scalars(select(RunNodeResult))).all()
+    assert {r.host for r in rows} == {"web1", "web2"}
+    assert len({r.node_id for r in rows}) == 2
+
+
+async def test_sync_storage_error_must_not_advance_cursor(db, monkeypatch):
+    from app.services.run_tree import build_run_nodes
+
+    def broken_nodes(tree, run_id):
+        nodes, results = build_run_nodes(tree, run_id)
+        nodes[-1].node_id = nodes[0].node_id
+        return nodes, results
+
+    c = await _controller(db, last_synced_job_id=100)
+    _patch_client(monkeypatch, [_job(101)], {101: _events()})
+    monkeypatch.setattr("app.awx.sync.build_run_nodes", broken_nodes)
+    result = await sync_controller(db, c)
+    assert result.status == "error" and result.skipped == 0
+    assert c.last_synced_job_id == 100 and c.last_sync_status == "error"
+
+
 async def test_sync_imports_jobs_with_full_mapping(db, monkeypatch):
     c = await _controller(db)
     jobs = [_job(744, status="successful", launch_type="workflow", workflow_name="Nightly"),
@@ -197,11 +262,14 @@ async def test_per_job_integrity_error_skips_and_refreshes_controller(db, monkey
     # trips the unique constraint (the IntegrityError branch under test). 745 commits clean.
     import app.awx.sync as sync_mod  # noqa: F401
     real_scalar = db.scalar
+    missed = False
 
     async def _scalar_miss_dedupe(stmt, *a, **kw):
-        # crude: the dedupe query selects Run.id; pretend nothing exists so we hit the insert
+        nonlocal missed
+        # A concurrent insert is visible on the second check after rollback.
         txt = str(stmt)
-        if "runs.id" in txt and "awx_job_id" in txt:
+        if not missed and "runs.id" in txt and "awx_job_id" in txt:
+            missed = True
             return None
         return await real_scalar(stmt, *a, **kw)
 

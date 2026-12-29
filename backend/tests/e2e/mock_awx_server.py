@@ -2,7 +2,7 @@
 sidecar; the unit test in test_mock_awx_server.py drives it in-process via ASGITransport).
 
 Serves exactly the four endpoints AwxClient hits, honoring the real query semantics:
-`id__gt`, `order_by=id`, the finished-only `not__status=...` triplet, and DRF
+`id__gt`, `order_by=id`, optional exclusions, and DRF
 page/page_size pagination. Bearer auth on everything except /ping/. No DB, no network out.
 """
 from __future__ import annotations
@@ -13,8 +13,6 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from tests.e2e.mock_awx_data import MOCK_JOB_EVENTS, MOCK_JOBS, MOCK_JOB_DETAILS, PROJECTS, paginate
-
-_FINISHED = {"successful", "failed", "error", "canceled"}
 
 
 def _unauthorized() -> JSONResponse:
@@ -48,7 +46,6 @@ async def jobs(request: Request) -> JSONResponse:
     rows = [
         j for j in MOCK_JOBS
         if j["id"] > since
-        and j["status"] in _FINISHED
         and j["status"] not in excluded
         and j["type"] == "job"
     ]

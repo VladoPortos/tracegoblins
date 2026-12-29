@@ -121,7 +121,8 @@ async def test_loop_view_multihost_maps_iter_to_item_not_flat_offset(authed_clie
         RunNodeResult(run_id=run.id, node_id="loop1", host="a", item_index=0, item_value="nginx", status="ok"),
         RunNodeResult(run_id=run.id, node_id="loop1", host="b", item_index=0, item_value="nginx", status="ok"),
         RunNodeResult(run_id=run.id, node_id="loop1", host="a", item_index=1, item_value="curl", status="ok"),
-        RunNodeResult(run_id=run.id, node_id="loop1", host="b", item_index=1, item_value="curl", status="failed"),
+        RunNodeResult(run_id=run.id, node_id="loop1", host="b", item_index=1, item_value="curl", status="failed",
+                      result={"msg": ["curl failed"], "stderr": "disk full"}),
     ])
     await db.commit()
     body = (await authed_client.get(f"/api/runs/{run.id}/tree?root=loop1&iter=1")).json()
@@ -129,6 +130,14 @@ async def test_loop_view_multihost_maps_iter_to_item_not_flat_offset(authed_clie
     result = next(n for n in body["nodes"] if n["type"] == "result")
     assert item["label"] == '= "curl"'      # iter=1 -> item 1 (not item 0 on the 2nd host)
     assert result["status"] == "failed"      # surfaces the worst host for that item
+    assert body["iteration_result"]["host"] == "b"
+    assert body["iteration_result"]["item_index"] == 1
+    assert "disk full" in body["iteration_result"]["output"]
+    scoped = (await authed_client.get(f"/api/runs/{run.id}/tree?root=loop1&iter=1&host=a")).json()
+    assert scoped["iteration_result"]["host"] == "a"
+    assert scoped["iteration_result"]["status"] == "ok"
+    results = (await authed_client.get(f"/api/runs/{run.id}/nodes/loop1/results?host=b")).json()
+    assert "curl failed" in results["results"][1]["output"]
 
 
 async def test_loop_ok_fail_counts_populated(authed_client: AsyncClient, db):

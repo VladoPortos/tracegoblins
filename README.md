@@ -40,9 +40,11 @@ the fix where the next person will find it.
 
 ### 🗺️ Status Map
 
-Every play and task laid out with per-host status dots (ok · changed · skipped · failed ·
-unreachable). Jump to the first failure, filter to errors only, search tasks, or scope to one
-host. You get real per-task durations when the run is synced through the AWX `job_events` API.
+Choose **First failure** on a job card or table row to open the failing task. Use the arrows
+to step through failures, or filter by host and search by task, play or role. The map shows
+each host's outcome. The drawer shows diagnostic output and the exit code when available.
+Copy the address to share the selected task with someone who has access to the run.
+AWX runs synced through the `job_events` API also show per-task durations.
 
 ### 🧭 Run Path Explorer
 
@@ -123,9 +125,12 @@ curl --retry 20 --retry-all-errors -fsS http://localhost:8000/api/health
 # open http://localhost:8000/setup   → create the first admin
 ```
 
-The published image lives at `ghcr.io/vladoportos/tracegoblins` (`:latest`, or a pinned
-`:vX.Y.Z` via `TG_TAG`). While the repo is private the image needs `docker login ghcr.io` first;
-building from source needs nothing but Docker.
+### Upgrade to 0.3.0
+
+[Back up](BACKUP_AND_RESTORE.md) PostgreSQL, the app data volume and your existing `.env`
+with its encryption keys. To pin the prebuilt image, set `TG_TAG=0.3.0` in that file and run
+`docker compose pull app && docker compose up -d`. Check `/api/health` after startup.
+The parser fixes apply to newly imported logs. Existing runs and annotations are preserved.
 
 Behind a reverse proxy, keep `COOKIE_SECURE=true` and set `FORWARDED_ALLOW_IPS` to your proxy's
 network. The proxy terminates TLS and owns HSTS.

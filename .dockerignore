@@ -17,7 +17,11 @@ docs/
 # the e2e-only compose, and assistant/planning files.
 backend/tests/
 docker-compose.e2e.yml
+AGENTS.md
 CLAUDE.md
+.remember/
+.superpowers/
+.playwright-mcp/
 .gitleaks.toml
 .planning/
 .claude/

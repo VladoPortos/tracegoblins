@@ -154,6 +154,7 @@ def test_path_view_synced_main_flow_loop_stepper_and_keyboard(new_context: Creat
         page.get_by_role("button", name="Enter Install packages").click()
         expect(page.locator('[data-testid="path-stepper"]')).to_be_visible(timeout=5_000)
         expect(page.locator('[data-testid="path-stepper"]')).to_contain_text("1 / 3")
+        expect(page.get_by_test_id("path-breadcrumb").get_by_role("button", name="packages.yml")).to_be_visible()
 
         # 4. Advance to the next iteration.
         page.get_by_role("button", name="Next iteration").click()

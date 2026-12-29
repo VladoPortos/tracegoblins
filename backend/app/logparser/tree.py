@@ -129,6 +129,18 @@ def build_tree(events: list[dict]) -> ParsedTree:
     cur_play: TreeNode | None = None
     # index nodes by their ansible uuid so later events (results, includes) can find them
     by_uuid: dict[str, TreeNode] = {}
+    # Serial batches and repeated handlers reuse Ansible UUIDs. Keep each
+    # occurrence addressable while by_uuid points at the current occurrence.
+    used_ids = {root.node_id}
+    def node_id(base: str) -> str:
+        candidate = base
+        suffix = len(used_ids)
+        while candidate in used_ids:
+            candidate = f"{base}:{suffix}"
+            suffix += 1
+        used_ids.add(candidate)
+        return candidate
+
     # container cache: (play_id, kind, key) -> container TreeNode
     containers: dict[tuple, TreeNode] = {}
     # active include stack: list of (stripped_included_file, basename) in push order
@@ -146,7 +158,7 @@ def build_tree(events: list[dict]) -> ParsedTree:
         if et == "playbook_on_play_start":
             play_uuid = ed.get("play_uuid") or ed.get("uuid") or f"play-{counter}"
             cur_play = TreeNode(
-                node_id=play_uuid, parent_id=root.node_id, counter=counter, depth=0,
+                node_id=node_id(play_uuid), parent_id=root.node_id, counter=counter, depth=0,
                 node_type="play", name=ed.get("play") or ed.get("name") or "play",
                 ansible_uuid=play_uuid,
             )
@@ -164,7 +176,7 @@ def build_tree(events: list[dict]) -> ParsedTree:
 
         if et in ("playbook_on_task_start", "playbook_on_handler_task_start"):
             if cur_play is None:  # tasks before any play_start — synthesize a play
-                cur_play = TreeNode(node_id=f"play-{counter}", parent_id=root.node_id,
+                cur_play = TreeNode(node_id=node_id(f"play-{counter}"), parent_id=root.node_id,
                                     counter=counter, depth=0, node_type="play", name="play")
                 tree.nodes.append(cur_play)
 
@@ -197,7 +209,7 @@ def build_tree(events: list[dict]) -> ParsedTree:
                 cont = containers.get(key)
                 if cont is None:
                     cont = TreeNode(
-                        node_id=f"inc:{cur_play.node_id}:{inc_path}",
+                        node_id=node_id(f"inc:{cur_play.node_id}:{inc_path}"),
                         parent_id=cur_play.node_id, counter=counter, depth=1,
                         node_type="include", name=inc_base,
                     )
@@ -209,7 +221,7 @@ def build_tree(events: list[dict]) -> ParsedTree:
                 cont = containers.get(key)
                 if cont is None:
                     cont = TreeNode(
-                        node_id=f"role:{cur_play.node_id}:{role}",
+                        node_id=node_id(f"role:{cur_play.node_id}:{role}"),
                         parent_id=cur_play.node_id, counter=counter, depth=1,
                         node_type="role", name=role,
                     )
@@ -220,7 +232,7 @@ def build_tree(events: list[dict]) -> ParsedTree:
                 parent, task_depth = cur_play, 1
 
             node = TreeNode(
-                node_id=task_uuid, parent_id=parent.node_id, counter=counter, depth=task_depth,
+                node_id=node_id(task_uuid), parent_id=parent.node_id, counter=counter, depth=task_depth,
                 node_type="task", name=ed.get("task") or ed.get("name") or "task",
                 action=ed.get("task_action") or ed.get("resolved_action"),
                 task_path=raw_path,

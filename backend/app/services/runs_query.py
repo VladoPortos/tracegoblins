@@ -45,7 +45,8 @@ def task_to_lean(t) -> TaskLean:
     """Works for ORM Task and the lean SELECT Row (same attribute names)."""
     return TaskLean(
         seq=t.seq, play_name=t.play_name, role=t.role, name=t.name, status=t.status,
-        hosts=t.hosts or {}, items_count=t.items_count, line_no=t.line_no,
+        hosts=t.hosts or {}, ignored_hosts=t.ignored_hosts or [],
+        items_count=t.items_count, line_no=t.line_no,
         duration_s=t.duration_s,
     )
 
