@@ -46,7 +46,6 @@ export function UploadDropzone({ projectId }: { projectId: string }) {
         <input ref={fileInput} type="file" multiple style={{ display: 'none' }}
           onChange={(e) => void send(e.target.files)} />
         {/* Folder picker — webkitdirectory is non-standard but widely supported */}
-        {/* @ts-expect-error webkitdirectory is non-standard */}
         <input ref={folderInput} type="file" multiple webkitdirectory="" style={{ display: 'none' }}
           onChange={(e) => void send(e.target.files)} />
       </div>
