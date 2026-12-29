@@ -1,4 +1,17 @@
 from app.kb.signature import Signature, extract_signature
+from app.logparser.failures import task_error
+
+
+def test_multiple_failed_hosts_use_the_same_signature_as_the_first_result():
+    for result in (
+        '{"stderr":"service failed to start","rc":1}',
+        '{"msg":" ", "module_stderr":"module failed"}',
+        '{"msg":["missing file"],"reason":"failed assertion"}',
+        '{"exception":"worker unavailable"}',
+        '{"rc":1}',
+    ):
+        combined = task_error({"db01": result, "web02": '{"assertion":"false","evaluated_to":false}'})
+        assert extract_signature(combined) == extract_signature(result)
 
 
 def test_signature_is_frozen_dataclass():

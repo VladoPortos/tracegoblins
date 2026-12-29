@@ -148,7 +148,24 @@ def _host_strip(message: str) -> str:
     return text.strip().lower()
 
 
+def _representative_error(error_text: str | None) -> str | None:
+    """Use the first failed host for both message extraction and raw-result classification."""
+    if not error_text or '"host_errors"' not in error_text:
+        return error_text
+    try:
+        data = json.loads(error_text)
+    except ValueError:
+        return error_text
+    errors = data.get("host_errors") if isinstance(data, dict) else None
+    if isinstance(errors, dict) and errors:
+        first = next(iter(errors.values()))
+        if isinstance(first, str) and first.strip():
+            return first
+    return error_text
+
+
 def extract_signature(error_text: str | None) -> Signature | None:
+    error_text = _representative_error(error_text)
     message = _unwrap(error_text)
     if message is None:
         return None
